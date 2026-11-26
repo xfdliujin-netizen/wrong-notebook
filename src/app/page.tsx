@@ -9,19 +9,27 @@ import { ImageCropper } from "@/components/image-cropper";
 import { ParsedQuestion } from "@/lib/ai";
 import { UserWelcome } from "@/components/user-welcome";
 import { apiClient } from "@/lib/api-client";
-import { AnalyzeResponse, Notebook, RuntimeConfig } from "@/types/api";
+import { AnalyzeResponse, LearningProfileData, Notebook, RuntimeConfig } from "@/types/api";
 import { Button } from "@/components/ui/button";
+import { Card, CardContent } from "@/components/ui/card";
+import { Badge } from "@/components/ui/badge";
 import { useLanguage } from "@/contexts/LanguageContext";
 import { processImageFile } from "@/lib/image-utils";
-import { Upload, BookOpen, Tags, LogOut, BarChart3, PenLine, Gift } from "lucide-react";
-import { SettingsDialog } from "@/components/settings-dialog";
-import { BroadcastNotification } from "@/components/broadcast-notification";
-import { signOut } from "next-auth/react";
-
+import {
+    Upload,
+    PenLine,
+    FileText,
+    Clock,
+    Target,
+    Sparkles,
+    ArrowRight,
+    FileEdit,
+} from "lucide-react";
 import { ProgressFeedback, ProgressStatus } from "@/components/ui/progress-feedback";
 import { frontendLogger } from "@/lib/frontend-logger";
 import { TextInputZone } from "@/components/text-input-zone";
 import { DirectTextEditor } from "@/components/direct-text-editor";
+import { useToast } from "@/components/ui/toast-provider";
 
 function HomeContent() {
     const [step, setStep] = useState<"upload" | "review">("upload");
@@ -30,13 +38,14 @@ function HomeContent() {
     const [parsedData, setParsedData] = useState<ParsedQuestion | null>(null);
     const [currentImage, setCurrentImage] = useState<string | null>(null);
     const { t, language } = useLanguage();
+    const toast = useToast();
     const searchParams = useSearchParams();
     const router = useRouter();
     const initialNotebookId = searchParams.get("notebook");
     const [notebooks, setNotebooks] = useState<{ id: string; name: string }[]>([]);
     const [autoSelectedNotebookId, setAutoSelectedNotebookId] = useState<string | null>(null);
-
     const [config, setConfig] = useState<RuntimeConfig | null>(null);
+    const [learningProfile, setLearningProfile] = useState<LearningProfileData | null>(null);
 
     // Input mode: "image" for photo upload, "text" for AI solve, "direct" for manual entry
     const [inputMode, setInputMode] = useState<"image" | "text" | "direct">("image");
@@ -49,7 +58,6 @@ function HomeContent() {
     const aiTimeout = config?.timeouts?.analyze || 180000;
     const safetyTimeout = aiTimeout + 10000;
 
-    // Cleanup Blob URL to prevent memory leak
     useEffect(() => {
         return () => {
             if (croppingImage) {
@@ -59,12 +67,10 @@ function HomeContent() {
     }, [croppingImage]);
 
     useEffect(() => {
-        // Fetch notebooks for auto-selection
         apiClient.get<Notebook[]>("/api/notebooks")
             .then(data => setNotebooks(data))
             .catch(err => console.error("Failed to fetch notebooks:", err));
 
-        // Fetch only non-secret runtime settings; full AI settings are admin-only.
         apiClient.get<RuntimeConfig>("/api/runtime-config")
             .then(data => {
                 setConfig(data);
@@ -75,9 +81,13 @@ function HomeContent() {
                 }
             })
             .catch(err => console.error("Failed to fetch config:", err));
+
+        // 学情摘要静默加载，失败不影响录题主流程及单测
+        apiClient.get<LearningProfileData>("/api/learning/profile")
+            .then(data => setLearningProfile(data))
+            .catch(() => {});
     }, []);
 
-    // Simulate progress for smoother UX with timeout protection
     useEffect(() => {
         let interval: NodeJS.Timeout;
         let timeout: NodeJS.Timeout;
@@ -85,12 +95,11 @@ function HomeContent() {
             setProgress(0);
             interval = setInterval(() => {
                 setProgress(prev => {
-                    if (prev >= 90) return prev; // Cap at 90% until complete
+                    if (prev >= 90) return prev;
                     return prev + Math.random() * 10;
                 });
             }, 500);
 
-            // Safety timeout: auto-reset after configurable time to prevent stuck overlay
             timeout = setTimeout(() => {
                 console.warn('[Progress] Safety timeout triggered - resetting analysisStep');
                 setAnalysisStep('idle');
@@ -110,197 +119,109 @@ function HomeContent() {
 
     const handleCropComplete = async (croppedBlob: Blob) => {
         setIsCropperOpen(false);
-        // Convert Blob to File
         const file = new File([croppedBlob], "cropped-image.jpg", { type: "image/jpeg" });
         handleAnalyze(file);
+    };
+
+    const resolveErrorMessage = (error: unknown): string => {
+        const err = error as { data?: { message?: string }; message?: string; status?: number };
+        let errorMessage = t.common?.messages?.analysisFailed || 'Analysis failed, please try again';
+        const backendErrorType = err?.data?.message;
+        if (backendErrorType && typeof backendErrorType === 'string') {
+            if (t.errors && typeof t.errors === 'object' && backendErrorType in t.errors) {
+                const mappedError = (t.errors as Record<string, unknown>)[backendErrorType];
+                if (typeof mappedError === 'string') {
+                    return mappedError;
+                }
+            }
+            return backendErrorType;
+        }
+        if (err?.message) {
+            if (err.message.includes('fetch') || err.message.includes('network')) {
+                return t.errors?.AI_CONNECTION_FAILED || '网络连接失败';
+            }
+            if (typeof err.data === 'string') {
+                errorMessage += ` (${err.status || 'Error'})`;
+            }
+        }
+        return errorMessage;
     };
 
     const handleAnalyze = async (file: File) => {
         const startTime = Date.now();
         frontendLogger.info('[HomeAnalyze]', 'Starting analysis flow', {
-            timeoutSettings: {
-                apiTimeout: aiTimeout,
-                safetyTimeout
-            }
+            timeoutSettings: { apiTimeout: aiTimeout, safetyTimeout }
         });
 
         try {
-            frontendLogger.info('[HomeAnalyze]', 'Step 1/5: Compressing image');
             setAnalysisStep('compressing');
             const base64Image = await processImageFile(file);
             setCurrentImage(base64Image);
-            frontendLogger.info('[HomeAnalyze]', 'Image compressed successfully', {
-                size: base64Image.length
-            });
 
-            frontendLogger.info('[HomeAnalyze]', 'Step 2/5: Calling API endpoint /api/analyze');
             setAnalysisStep('analyzing');
-            const apiStartTime = Date.now();
             const data = await apiClient.post<AnalyzeResponse>("/api/analyze", {
                 imageBase64: base64Image,
                 language: language,
                 subjectId: initialNotebookId || autoSelectedNotebookId || undefined
-            }, { timeout: aiTimeout }); // Use configured timeout
-            const apiDuration = Date.now() - apiStartTime;
-            frontendLogger.info('[HomeAnalyze]', 'API response received, validating data', {
-                apiDuration
-            });
+            }, { timeout: aiTimeout });
 
-            // Validate response data
             if (!data || typeof data !== 'object') {
-                frontendLogger.error('[HomeAnalyze]', 'Validation failed - invalid response data', {
-                    data
-                });
                 throw new Error('Invalid API response: data is null or not an object');
             }
-            frontendLogger.info('[HomeAnalyze]', 'Response data validated successfully');
 
-            frontendLogger.info('[HomeAnalyze]', 'Step 3/5: Setting processing state and progress to 100%');
             setAnalysisStep('processing');
             setProgress(100);
-            frontendLogger.info('[HomeAnalyze]', 'Progress updated to 100%');
 
-            frontendLogger.info('[HomeAnalyze]', 'Step 4/5: Setting parsed data and auto-selecting notebook');
-            const dataSize = JSON.stringify(data).length;
-            // Auto-select notebook based on subject
             if (data.subject) {
                 const matchedNotebook = notebooks.find(n =>
                     n.name.includes(data.subject!) || data.subject!.includes(n.name)
                 );
                 if (matchedNotebook) {
                     setAutoSelectedNotebookId(matchedNotebook.id);
-                    frontendLogger.info('[HomeAnalyze]', 'Auto-selected notebook', {
-                        notebook: matchedNotebook.name,
-                        subject: data.subject
-                    });
                 }
             }
-            const setDataStart = Date.now();
             setParsedData(data);
-            const setDataDuration = Date.now() - setDataStart;
-            frontendLogger.info('[HomeAnalyze]', 'Parsed data set successfully', {
-                dataSize,
-                setDataDuration
-            });
-
-            frontendLogger.info('[HomeAnalyze]', 'Step 5/5: Switching to review page');
-            const setStepStart = Date.now();
             setStep("review");
-            const setStepDuration = Date.now() - setStepStart;
-            frontendLogger.info('[HomeAnalyze]', 'Step switched to review', {
-                setStepDuration
-            });
-            const totalDuration = Date.now() - startTime;
             frontendLogger.info('[HomeAnalyze]', 'Analysis completed successfully', {
-                totalDuration
+                totalDuration: Date.now() - startTime
             });
-        } catch (error: any) {
-            const errorDuration = Date.now() - startTime;
+        } catch (error: unknown) {
             frontendLogger.error('[HomeError]', 'Analysis failed', {
-                errorDuration,
-                error: error.message || String(error)
+                errorDuration: Date.now() - startTime,
+                error: error instanceof Error ? error.message : String(error)
             });
-
-            // 安全的错误处理逻辑，防止在报错时二次报错
-            try {
-                let errorMessage = t.common?.messages?.analysisFailed || 'Analysis failed, please try again';
-
-                // ApiError 的结构：error.data.message 包含后端返回的错误类型
-                const backendErrorType = error?.data?.message;
-
-                if (backendErrorType && typeof backendErrorType === 'string') {
-                    // 检查是否是已知的 AI 错误类型
-                    if (t.errors && typeof t.errors === 'object' && backendErrorType in t.errors) {
-                        const mappedError = (t.errors as any)[backendErrorType];
-                        if (typeof mappedError === 'string') {
-                            errorMessage = mappedError;
-                            frontendLogger.info('[HomeError]', `Matched error type: ${backendErrorType}`, {
-                                errorMessage
-                            });
-                        }
-                    } else {
-                        // 使用后端返回的具体错误消息
-                        errorMessage = backendErrorType;
-                        frontendLogger.info('[HomeError]', 'Using backend error message', {
-                            errorMessage
-                        });
-                    }
-                } else if (error?.message) {
-                    // Fallback：检查 error.message（用于非 API 错误）
-                    if (error.message.includes('fetch') || error.message.includes('network')) {
-                        errorMessage = t.errors?.AI_CONNECTION_FAILED || '网络连接失败';
-                    } else if (typeof error.data === 'string') {
-                        frontendLogger.info('[HomeError]', 'Raw error data', {
-                            errorDataPreview: error.data.substring(0, 100)
-                        });
-                        errorMessage += ` (${error.status || 'Error'})`;
-                    }
-                }
-
-                alert(errorMessage);
-            } catch (innerError) {
-                frontendLogger.error('[HomeError]', 'Failed to process error message', {
-                    innerError: String(innerError)
-                });
-                alert('Analysis failed. Please try again.');
-            }
+            toast.error(resolveErrorMessage(error));
         } finally {
-            // Always reset analysis state, even if setState throws
-            frontendLogger.info('[HomeAnalyze]', 'Finally: Resetting analysis state to idle');
             setAnalysisStep('idle');
-            frontendLogger.info('[HomeAnalyze]', 'Analysis state reset complete');
         }
     };
 
     const handleSave = async (finalData: ParsedQuestion & { subjectId?: string }): Promise<void> => {
-        frontendLogger.info('[HomeSave]', 'Starting save process', {
-            hasQuestionText: !!finalData.questionText,
-            hasAnswerText: !!finalData.answerText,
-            subjectId: finalData.subjectId,
-            knowledgePointsCount: finalData.knowledgePoints?.length || 0,
-            hasImage: !!currentImage,
-            imageSize: currentImage?.length || 0,
-        });
-
         try {
-            const result = await apiClient.post<{ id: string; duplicate?: boolean }>("/api/error-items", {
+            await apiClient.post<{ id: string; duplicate?: boolean }>("/api/error-items", {
                 ...finalData,
                 originalImageUrl: currentImage || "",
             });
 
-            // 检查是否是重复提交（后端去重返回）
-            if (result.duplicate) {
-                frontendLogger.info('[HomeSave]', 'Duplicate submission detected, using existing record');
-            }
-
-            frontendLogger.info('[HomeSave]', 'Save successful');
             setStep("upload");
             setParsedData(null);
             setCurrentImage(null);
-            alert(t.common?.messages?.saveSuccess || 'Saved successfully!');
+            toast.success(t.common?.messages?.saveSuccess || 'Saved successfully!');
 
-            // Redirect to notebook page if subjectId is present
             if (finalData.subjectId) {
                 router.push(`/notebooks/${finalData.subjectId}`);
             }
-        } catch (error: any) {
+        } catch (error: unknown) {
             frontendLogger.error('[HomeSave]', 'Save failed', {
-                errorStatus: error?.status,
-                errorMessage: error?.data?.message || error?.message || String(error),
-                errorData: error?.data,
+                errorMessage: error instanceof Error ? error.message : String(error),
             });
-            alert(t.common?.messages?.saveFailed || 'Failed to save');
+            toast.error(t.common?.messages?.saveFailed || 'Failed to save');
         }
     };
 
     const handleTextSubmit = async (questionText: string) => {
-        const startTime = Date.now();
-        frontendLogger.info('[HomeTextSubmit]', 'Starting text-based analysis', { textLength: questionText.length });
-
         try {
             setAnalysisStep('analyzing');
-
-            // Infer subject from auto-selected notebook
             const targetNotebookId = initialNotebookId || autoSelectedNotebookId;
             const matchedNotebook = targetNotebookId
                 ? notebooks.find(n => n.id === targetNotebookId)
@@ -329,39 +250,19 @@ function HomeContent() {
                 knowledgePoints: result.knowledgePoints || [],
                 wrongAnswerText: result.wrongAnswerText || "",
                 mistakeAnalysis: result.mistakeAnalysis || "",
-                mistakeStatus: (result.mistakeStatus as any) || "unknown",
-                subject: "数学", // Default, will be overridden by notebook selection
+                mistakeStatus: (result.mistakeStatus as ParsedQuestion["mistakeStatus"]) || "unknown",
+                subject: "数学",
                 requiresImage: false,
             };
 
-            setCurrentImage(null); // No image for text input
+            setCurrentImage(null);
             setParsedData(parsed);
             setStep("review");
-
-            const totalDuration = Date.now() - startTime;
-            frontendLogger.info('[HomeTextSubmit]', 'Text analysis completed', { totalDuration });
-        } catch (error: any) {
-            const errorDuration = Date.now() - startTime;
+        } catch (error: unknown) {
             frontendLogger.error('[HomeTextSubmit]', 'Analysis failed', {
-                errorDuration,
-                error: error.message || String(error)
+                error: error instanceof Error ? error.message : String(error)
             });
-
-            try {
-                let errorMessage = t.common?.messages?.analysisFailed || 'Analysis failed, please try again';
-                const backendErrorType = error?.data?.message;
-                if (backendErrorType && typeof backendErrorType === 'string') {
-                    if (t.errors && typeof t.errors === 'object' && backendErrorType in t.errors) {
-                        const mappedError = (t.errors as any)[backendErrorType];
-                        if (typeof mappedError === 'string') errorMessage = mappedError;
-                    } else {
-                        errorMessage = backendErrorType;
-                    }
-                }
-                alert(errorMessage);
-            } catch {
-                alert('Analysis failed. Please try again.');
-            }
+            toast.error(resolveErrorMessage(error));
         } finally {
             setAnalysisStep('idle');
         }
@@ -379,15 +280,9 @@ function HomeContent() {
         gradeSemester?: string;
         paperLevel?: string;
     }): Promise<void> => {
-        frontendLogger.info('[HomeDirectSave]', 'Starting direct save', {
-            hasQuestionText: !!data.questionText,
-            hasAnswerText: !!data.answerText,
-            subjectId: data.subjectId,
-        });
-
         try {
             setAnalysisStep('saving');
-            const result = await apiClient.post<{ id: string; duplicate?: boolean }>("/api/error-items", {
+            await apiClient.post<{ id: string; duplicate?: boolean }>("/api/error-items", {
                 questionText: data.questionText,
                 answerText: data.answerText,
                 analysis: data.analysis,
@@ -401,24 +296,18 @@ function HomeContent() {
                 originalImageUrl: "",
             });
 
-            if (result.duplicate) {
-                frontendLogger.info('[HomeDirectSave]', 'Duplicate detected');
-            }
-
-            frontendLogger.info('[HomeDirectSave]', 'Save successful');
             setAnalysisStep('idle');
-            alert(t.common?.messages?.saveSuccess || 'Saved successfully!');
+            toast.success(t.common?.messages?.saveSuccess || 'Saved successfully!');
 
             if (data.subjectId) {
                 router.push(`/notebooks/${data.subjectId}`);
             }
-        } catch (error: any) {
+        } catch (error: unknown) {
             frontendLogger.error('[HomeDirectSave]', 'Save failed', {
-                errorStatus: error?.status,
-                errorMessage: error?.data?.message || error?.message || String(error),
+                errorMessage: error instanceof Error ? error.message : String(error),
             });
             setAnalysisStep('idle');
-            alert(t.common?.messages?.saveFailed || 'Failed to save');
+            toast.error(t.common?.messages?.saveFailed || 'Failed to save');
         }
     };
 
@@ -433,142 +322,165 @@ function HomeContent() {
         }
     };
 
+    const topWeakPoints = (learningProfile?.knowledge || [])
+        .filter((k) => k.level !== 'proficient')
+        .slice(0, 4);
+
     return (
-        <main className="min-h-screen bg-background">
+        <main className="bg-background">
             <ProgressFeedback
                 status={analysisStep}
                 progress={progress}
                 message={getProgressMessage()}
             />
 
-            <div className="container mx-auto p-4 space-y-8 pb-20 max-w-5xl md:px-6 md:py-8">
-                {/* Header Section */}
-                <div className="flex justify-between items-start gap-4">
+            <div className="container mx-auto px-4 py-6 space-y-6 max-w-5xl md:px-6 md:py-8">
+                {/* Compact Greeting + Primary AI Paper CTA */}
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                     <UserWelcome />
-
-                    <div className="flex items-center gap-2 bg-card p-2 rounded-lg border shadow-sm shrink-0">
-                        <BroadcastNotification />
-                        <SettingsDialog />
-                        <Button
-                            variant="ghost"
-                            size="icon"
-                            className="rounded-full text-muted-foreground hover:text-destructive"
-                            onClick={() => signOut({ callbackUrl: '/login' })}
-                            title={t.app?.logout || 'Logout'}
-                        >
-                            <LogOut className="h-5 w-5 md:h-6 md:w-6" />
-                        </Button>
-                    </div>
-                </div>
-
-                {/* Action Center */}
-                <div className={initialNotebookId ? "flex justify-center mb-6" : "grid grid-cols-2 md:grid-cols-4 gap-4"}>
-                    <Button
-                        size="lg"
-                        className={`h-auto py-4 text-base shadow-sm hover:shadow-md transition-all ${initialNotebookId ? "w-full max-w-md" : ""}`}
-                        variant={step === "upload" ? "default" : "secondary"}
-                        onClick={() => { setStep("upload"); setInputMode("image"); }}
-                    >
-                        <div className="flex items-center gap-2">
-                            <Upload className="h-5 w-5 md:h-6 md:w-6" />
-                            <span>{t.app.uploadNew}</span>
-                        </div>
-                    </Button>
-
                     {!initialNotebookId && (
-                        <>
-                            <Link href="/notebooks" className="w-full">
-                                <Button
-                                    variant="outline"
-                                    size="lg"
-                                    className="w-full h-auto py-4 text-base shadow-sm hover:shadow-md transition-all border hover:border-primary/50 hover:bg-accent/50"
-                                >
-                                    <div className="flex items-center gap-2">
-                                        <BookOpen className="h-5 w-5 md:h-6 md:w-6" />
-                                        <span>{t.app.viewNotebook}</span>
-                                    </div>
+                        <div className="flex items-center gap-2 shrink-0">
+                            <Link href="/papers">
+                                <Button size="sm" className="gap-1.5">
+                                    <Sparkles className="h-4 w-4" />
+                                    {t.papers?.title || "AI 智能出卷"}
                                 </Button>
                             </Link>
-
-                            <Link href="/tags" className="w-full">
-                                <Button
-                                    variant="outline"
-                                    size="lg"
-                                    className="w-full h-auto py-4 text-base shadow-sm hover:shadow-md transition-all border hover:border-primary/50 hover:bg-accent/50"
-                                >
-                                    <div className="flex items-center gap-2">
-                                        <Tags className="h-5 w-5 md:h-6 md:w-6" />
-                                        <span>{t.app?.tags || 'Tags'}</span>
-                                    </div>
+                            <Link href="/notebooks">
+                                <Button size="sm" variant="outline">
+                                    {t.app.viewNotebook}
                                 </Button>
                             </Link>
-
-                            <Link href="/stats" className="w-full">
-                                <Button
-                                    variant="outline"
-                                    size="lg"
-                                    className="w-full h-auto py-4 text-base shadow-sm hover:shadow-md transition-all border hover:border-primary/50 hover:bg-accent/50"
-                                >
-                                    <div className="flex items-center gap-2">
-                                        <BarChart3 className="h-5 w-5 md:h-6 md:w-6" />
-                                        <span>{t.app?.stats || 'Stats'}</span>
-                                    </div>
-                                </Button>
-                            </Link>
-
-                            <Link href="/lottery" className="w-full">
-                                <Button
-                                    variant="outline"
-                                    size="lg"
-                                    className="w-full h-auto py-4 text-base shadow-sm hover:shadow-md transition-all border hover:border-primary/50 hover:bg-accent/50"
-                                >
-                                    <div className="flex items-center gap-2">
-                                        <Gift className="h-5 w-5 md:h-6 md:w-6" />
-                                        <span>{t.lottery?.title || '抽奖'}</span>
-                                    </div>
-                                </Button>
-                            </Link>
-                        </>
+                        </div>
                     )}
                 </div>
 
+                {/* Smart Learning Dashboard Strip */}
+                {!initialNotebookId && step === "upload" && learningProfile && learningProfile.totalErrors > 0 && (
+                    <div className="grid gap-3 md:grid-cols-3">
+                        <Card className="py-4 gap-2 border-amber-200/70 bg-amber-50/40 dark:border-amber-900/50 dark:bg-amber-950/20">
+                            <CardContent className="px-4 flex items-center justify-between gap-3">
+                                <div className="space-y-1">
+                                    <div className="flex items-center gap-1.5 text-xs font-medium text-amber-700 dark:text-amber-400">
+                                        <Clock className="h-3.5 w-3.5" />
+                                        {t.dashboard?.dueReviews || "今日待复习"}
+                                    </div>
+                                    <div className="text-2xl font-bold tabular-nums">
+                                        {learningProfile.dueReviewCount}
+                                        <span className="ml-1 text-xs font-normal text-muted-foreground">题</span>
+                                    </div>
+                                </div>
+                                <Link href="/papers?strategy=review_due">
+                                    <Button size="sm" variant="outline" className="gap-1">
+                                        {t.dashboard?.startReviewPaper || "智能复测"}
+                                        <ArrowRight className="h-3.5 w-3.5" />
+                                    </Button>
+                                </Link>
+                            </CardContent>
+                        </Card>
+
+                        <Card className="py-4 gap-2">
+                            <CardContent className="px-4 space-y-2">
+                                <div className="flex items-center justify-between">
+                                    <span className="flex items-center gap-1.5 text-xs font-medium text-muted-foreground">
+                                        <Target className="h-3.5 w-3.5 text-rose-500" />
+                                        {t.dashboard?.weakPoints || "薄弱知识点"}
+                                    </span>
+                                    <Link href="/papers?strategy=weak_points" className="text-xs text-primary hover:underline">
+                                        {t.dashboard?.targetedPaper || "靶向出卷"} →
+                                    </Link>
+                                </div>
+                                {topWeakPoints.length > 0 ? (
+                                    <div className="flex flex-wrap gap-1.5">
+                                        {topWeakPoints.map((kp) => (
+                                            <Link key={kp.tag} href={`/papers?strategy=weak_points&tag=${encodeURIComponent(kp.tag)}`}>
+                                                <Badge
+                                                    variant="secondary"
+                                                    className="cursor-pointer hover:bg-primary/15 text-xs gap-1"
+                                                >
+                                                    <span>{kp.tag}</span>
+                                                    <span className="text-rose-600 dark:text-rose-400 font-semibold">{kp.score}%</span>
+                                                </Badge>
+                                            </Link>
+                                        ))}
+                                    </div>
+                                ) : (
+                                    <p className="text-xs text-muted-foreground">
+                                        {t.dashboard?.noWeakPoints || "暂无明显薄弱点"}
+                                    </p>
+                                )}
+                            </CardContent>
+                        </Card>
+
+                        <Card className="py-4 gap-2">
+                            <CardContent className="px-4 flex items-center justify-between gap-3">
+                                <div className="space-y-1">
+                                    <div className="flex items-center gap-1.5 text-xs font-medium text-muted-foreground">
+                                        <FileText className="h-3.5 w-3.5 text-primary" />
+                                        {t.dashboard?.overallMastery || "综合掌握度"}
+                                    </div>
+                                    <div className="flex items-baseline gap-2">
+                                        <span className="text-2xl font-bold tabular-nums text-primary">
+                                            {learningProfile.overallMastery}%
+                                        </span>
+                                        <span className="text-xs text-muted-foreground">
+                                            {learningProfile.masteredCount}/{learningProfile.totalErrors} 已掌握
+                                        </span>
+                                    </div>
+                                </div>
+                                <Link href="/stats">
+                                    <Button size="sm" variant="ghost" className="gap-1 text-xs">
+                                        画像
+                                        <ArrowRight className="h-3.5 w-3.5" />
+                                    </Button>
+                                </Link>
+                            </CardContent>
+                        </Card>
+                    </div>
+                )}
+
+                {/* Quick Capture Section */}
                 {step === "upload" && (
                     <div className="space-y-4">
-                        {/* Input mode tabs */}
-                        <div className="flex gap-2 border-b">
-                            <button
-                                className={`flex min-h-11 items-center gap-2 px-4 py-2.5 text-sm font-medium border-b-2 transition-colors ${
-                                    inputMode === "image"
-                                        ? "border-primary text-primary"
-                                        : "border-transparent text-muted-foreground hover:text-foreground"
-                                }`}
-                                onClick={() => setInputMode("image")}
-                            >
-                                <Upload className="h-4 w-4 md:h-6 md:w-6" />
-                                {t.app?.uploadImage || "拍照上传"}
-                            </button>
-                            <button
-                                className={`flex min-h-11 items-center gap-2 px-4 py-2.5 text-sm font-medium border-b-2 transition-colors ${
-                                    inputMode === "text"
-                                        ? "border-primary text-primary"
-                                        : "border-transparent text-muted-foreground hover:text-foreground"
-                                }`}
-                                onClick={() => setInputMode("text")}
-                            >
-                                <PenLine className="h-4 w-4 md:h-6 md:w-6" />
-                                {t.app?.manualInput || "AI解题"}
-                            </button>
-                            <button
-                                className={`flex min-h-11 items-center gap-2 px-4 py-2.5 text-sm font-medium border-b-2 transition-colors ${
-                                    inputMode === "direct"
-                                        ? "border-primary text-primary"
-                                        : "border-transparent text-muted-foreground hover:text-foreground"
-                                }`}
-                                onClick={() => setInputMode("direct")}
-                            >
-                                <PenLine className="h-4 w-4 md:h-6 md:w-6" />
-                                直接录入
-                            </button>
+                        <div className="flex items-center justify-between flex-wrap gap-2">
+                            <div className="inline-flex rounded-xl bg-muted p-1 gap-1">
+                                <button
+                                    type="button"
+                                    className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-2 text-sm font-medium transition-all ${
+                                        inputMode === "image"
+                                            ? "bg-card text-foreground shadow-xs"
+                                            : "text-muted-foreground hover:text-foreground"
+                                    }`}
+                                    onClick={() => setInputMode("image")}
+                                >
+                                    <Upload className="h-4 w-4" />
+                                    {t.app?.uploadImage || "拍照上传"}
+                                </button>
+                                <button
+                                    type="button"
+                                    className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-2 text-sm font-medium transition-all ${
+                                        inputMode === "text"
+                                            ? "bg-card text-foreground shadow-xs"
+                                            : "text-muted-foreground hover:text-foreground"
+                                    }`}
+                                    onClick={() => setInputMode("text")}
+                                >
+                                    <PenLine className="h-4 w-4" />
+                                    {t.app?.manualInput || "AI解题"}
+                                </button>
+                                <button
+                                    type="button"
+                                    className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-2 text-sm font-medium transition-all ${
+                                        inputMode === "direct"
+                                            ? "bg-card text-foreground shadow-xs"
+                                            : "text-muted-foreground hover:text-foreground"
+                                    }`}
+                                    onClick={() => setInputMode("direct")}
+                                >
+                                    <FileEdit className="h-4 w-4" />
+                                    直接录入
+                                </button>
+                            </div>
                         </div>
 
                         {inputMode === "image" ? (
@@ -617,7 +529,6 @@ function HomeContent() {
                         aiTimeout={aiTimeout}
                     />
                 )}
-
             </div>
         </main>
     );
@@ -625,7 +536,7 @@ function HomeContent() {
 
 export default function Home() {
     return (
-        <Suspense fallback={<div>Loading...</div>}>
+        <Suspense fallback={<div className="p-8 text-center text-muted-foreground">Loading...</div>}>
             <HomeContent />
         </Suspense>
     );

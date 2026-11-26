@@ -6,7 +6,7 @@ import { Badge } from "@/components/ui/badge";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
-import { Search, Filter, CheckCircle, Clock, ChevronDown, Printer, ListChecks, Trash2, X } from "lucide-react";
+import { Search, Filter, CheckCircle, Clock, ChevronDown, Printer, ListChecks, Trash2, X, Sparkles, RotateCcw, BookOpen } from "lucide-react";
 import Link from "next/link";
 import { format } from "date-fns";
 import { useLanguage } from "@/contexts/LanguageContext";
@@ -26,6 +26,8 @@ import { cleanMarkdown } from "@/lib/markdown-utils";
 import { Pagination } from "@/components/ui/pagination";
 import { DEFAULT_PAGE_SIZE } from "@/lib/constants/pagination";
 import { getMistakeStatusLabel } from "@/lib/mistake-status";
+import { useToast } from "@/components/ui/toast-provider";
+import { useConfirm } from "@/components/ui/confirm-dialog";
 
 interface ErrorListProps {
     subjectId?: string;
@@ -40,7 +42,7 @@ type KnowledgeFilterChange = {
 
 export function ErrorList({ subjectId, subjectName }: ErrorListProps = {}) {
     const [items, setItems] = useState<ErrorItem[]>([]);
-    const [, setLoading] = useState(true);
+    const [loading, setLoading] = useState(true);
     const [search, setSearch] = useState("");
     const [masteryFilter, setMasteryFilter] = useState<"all" | "mastered" | "unmastered">("all");
     const [timeFilter, setTimeFilter] = useState<"all" | "week" | "month">("all");
@@ -60,6 +62,38 @@ export function ErrorList({ subjectId, subjectName }: ErrorListProps = {}) {
     const [isDeleting, setIsDeleting] = useState(false);
     const { t, language } = useLanguage();
     const router = useRouter();
+    const toast = useToast();
+    const confirmDialog = useConfirm();
+
+    const hasActiveFilters = Boolean(
+        search.trim() ||
+        masteryFilter !== "all" ||
+        timeFilter !== "all" ||
+        gradeFilter ||
+        chapterFilter ||
+        paperLevelFilter !== "all" ||
+        selectedTag
+    );
+
+    const resetAllFilters = () => {
+        setSearch("");
+        setMasteryFilter("all");
+        setTimeFilter("all");
+        setGradeFilter("");
+        setChapterFilter("");
+        setPaperLevelFilter("all");
+        setSelectedTag(null);
+        setPage(1);
+    };
+
+    const handleCreatePaperFromSelected = () => {
+        if (selectedIds.size === 0) return;
+        const params = new URLSearchParams();
+        params.set("strategy", "custom");
+        params.set("ids", Array.from(selectedIds).join(","));
+        if (subjectId) params.set("subjectId", subjectId);
+        router.push(`/papers?${params.toString()}`);
+    };
 
     const handleExportPrint = () => {
         const params = new URLSearchParams();
@@ -148,20 +182,27 @@ export function ErrorList({ subjectId, subjectName }: ErrorListProps = {}) {
 
         const confirmMsg = (t.notebook?.confirmBatchDelete || "Delete {count} items?")
             .replace("{count}", selectedIds.size.toString());
-        if (!confirm(confirmMsg)) return;
+        const ok = await confirmDialog({
+            title: t.notebook?.deleteSelected || "批量删除错题",
+            description: confirmMsg,
+            confirmText: t.common?.delete || "删除",
+            cancelText: t.common?.cancel || "取消",
+            variant: "destructive",
+        });
+        if (!ok) return;
 
         setIsDeleting(true);
         try {
             await apiClient.post("/api/error-items/batch-delete", {
                 ids: Array.from(selectedIds),
             });
-            alert(t.notebook?.batchDeleteSuccess || "Deleted successfully");
+            toast.success(t.notebook?.batchDeleteSuccess || "Deleted successfully");
             setIsSelectMode(false);
             setSelectedIds(new Set());
             fetchItems();
         } catch (error) {
             console.error(error);
-            alert(t.common?.messages?.deleteFailed || "Delete failed");
+            toast.error(t.common?.messages?.deleteFailed || "Delete failed");
         } finally {
             setIsDeleting(false);
         }
@@ -230,9 +271,9 @@ export function ErrorList({ subjectId, subjectName }: ErrorListProps = {}) {
 
     return (
         <div className="space-y-6">
-            <div className="flex flex-col sm:flex-row gap-4">
+            <div className="flex flex-col sm:flex-row gap-3">
                 <div className="relative w-full sm:flex-1">
-                    <Search className="absolute left-3 top-3 h-4 w-4 md:h-6 md:w-6 text-muted-foreground" />
+                    <Search className="absolute left-3 top-2.5 h-4 w-4 text-muted-foreground" />
                     <Input
                         placeholder={t.notebook.search}
                         className="pl-9"
@@ -240,51 +281,61 @@ export function ErrorList({ subjectId, subjectName }: ErrorListProps = {}) {
                         onChange={(e) => setSearch(e.target.value)}
                     />
                 </div>
-                <DropdownMenu>
-                    <DropdownMenuTrigger asChild>
-                        <Button variant="outline">
-                            <Filter className="mr-2 h-4 w-4 md:h-6 md:w-6" />
-                            {t.notebook.filter}
-                            <ChevronDown className="ml-2 h-4 w-4 md:h-6 md:w-6" />
+                <div className="flex flex-wrap gap-2">
+                    <DropdownMenu>
+                        <DropdownMenuTrigger asChild>
+                            <Button variant="outline" size="sm" className="h-9">
+                                <Filter className="mr-1.5 h-4 w-4" />
+                                {t.notebook.filter}
+                                <ChevronDown className="ml-1.5 h-4 w-4" />
+                            </Button>
+                        </DropdownMenuTrigger>
+                        <DropdownMenuContent align="end" className="w-48">
+                            <DropdownMenuLabel>{t.filter.masteryStatus || "Mastery Status"}</DropdownMenuLabel>
+                            <DropdownMenuItem onClick={() => setMasteryFilter("all")}>
+                                {masteryFilter === "all" && "✓ "}{t.filter.all || "All"}
+                            </DropdownMenuItem>
+                            <DropdownMenuItem onClick={() => setMasteryFilter("unmastered")}>
+                                {masteryFilter === "unmastered" && "✓ "}{t.filter.review || "To Review"}
+                            </DropdownMenuItem>
+                            <DropdownMenuItem onClick={() => setMasteryFilter("mastered")}>
+                                {masteryFilter === "mastered" && "✓ "}{t.filter.mastered || "Mastered"}
+                            </DropdownMenuItem>
+
+                            <DropdownMenuSeparator />
+
+                            <DropdownMenuLabel>{t.filter.timeRange || "Time Range"}</DropdownMenuLabel>
+                            <DropdownMenuItem onClick={() => setTimeFilter("all")}>
+                                {timeFilter === "all" && "✓ "}{t.filter.allTime || "All Time"}
+                            </DropdownMenuItem>
+                            <DropdownMenuItem onClick={() => setTimeFilter("week")}>
+                                {timeFilter === "week" && "✓ "}{t.filter.lastWeek || "Last Week"}
+                            </DropdownMenuItem>
+                            <DropdownMenuItem onClick={() => setTimeFilter("month")}>
+                                {timeFilter === "month" && "✓ "}{t.filter.lastMonth || "Last Month"}
+                            </DropdownMenuItem>
+                        </DropdownMenuContent>
+                    </DropdownMenu>
+                    <Button variant="outline" size="sm" className="h-9" onClick={handleExportPrint}>
+                        <Printer className="mr-1.5 h-4 w-4" />
+                        {t.notebook?.exportPrint || "导出打印"}
+                    </Button>
+                    <Button
+                        variant={isSelectMode ? "secondary" : "outline"}
+                        size="sm"
+                        className="h-9"
+                        onClick={toggleSelectMode}
+                    >
+                        <ListChecks className="mr-1.5 h-4 w-4" />
+                        {isSelectMode ? (t.notebook?.cancelSelect || "取消") : (t.notebook?.selectMode || "多选")}
+                    </Button>
+                    {hasActiveFilters && (
+                        <Button variant="ghost" size="sm" className="h-9 text-muted-foreground" onClick={resetAllFilters}>
+                            <RotateCcw className="mr-1 h-3.5 w-3.5" />
+                            重置
                         </Button>
-                    </DropdownMenuTrigger>
-                    <DropdownMenuContent align="end" className="w-48">
-                        <DropdownMenuLabel>{t.filter.masteryStatus || "Mastery Status"}</DropdownMenuLabel>
-                        <DropdownMenuItem onClick={() => setMasteryFilter("all")}>
-                            {masteryFilter === "all" && "✓ "}{t.filter.all || "All"}
-                        </DropdownMenuItem>
-                        <DropdownMenuItem onClick={() => setMasteryFilter("unmastered")}>
-                            {masteryFilter === "unmastered" && "✓ "}{t.filter.review || "To Review"}
-                        </DropdownMenuItem>
-                        <DropdownMenuItem onClick={() => setMasteryFilter("mastered")}>
-                            {masteryFilter === "mastered" && "✓ "}{t.filter.mastered || "Mastered"}
-                        </DropdownMenuItem>
-
-                        <DropdownMenuSeparator />
-
-                        <DropdownMenuLabel>{t.filter.timeRange || "Time Range"}</DropdownMenuLabel>
-                        <DropdownMenuItem onClick={() => setTimeFilter("all")}>
-                            {timeFilter === "all" && "✓ "}{t.filter.allTime || "All Time"}
-                        </DropdownMenuItem>
-                        <DropdownMenuItem onClick={() => setTimeFilter("week")}>
-                            {timeFilter === "week" && "✓ "}{t.filter.lastWeek || "Last Week"}
-                        </DropdownMenuItem>
-                        <DropdownMenuItem onClick={() => setTimeFilter("month")}>
-                            {timeFilter === "month" && "✓ "}{t.filter.lastMonth || "Last Month"}
-                        </DropdownMenuItem>
-                    </DropdownMenuContent>
-                </DropdownMenu>
-                <Button variant="outline" onClick={handleExportPrint}>
-                    <Printer className="mr-2 h-4 w-4 md:h-6 md:w-6" />
-                    {t.notebook?.exportPrint || "导出打印"}
-                </Button>
-                <Button
-                    variant={isSelectMode ? "secondary" : "outline"}
-                    onClick={toggleSelectMode}
-                >
-                    <ListChecks className="mr-2 h-4 w-4 md:h-6 md:w-6" />
-                    {isSelectMode ? (t.notebook?.cancelSelect || "取消") : (t.notebook?.selectMode || "多选")}
-                </Button>
+                    )}
+                </div>
             </div>
 
             {/* Advanced Filters Row */}
@@ -341,6 +392,46 @@ export function ErrorList({ subjectId, subjectName }: ErrorListProps = {}) {
                 </div>
             )}
 
+            {loading ? (
+                <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
+                    {[1, 2, 3, 4, 5, 6].map((i) => (
+                        <div key={i} className="h-44 rounded-xl border bg-card/60 animate-pulse p-5 space-y-3">
+                            <div className="flex justify-between">
+                                <div className="h-5 w-16 rounded-full bg-muted" />
+                                <div className="h-4 w-10 rounded bg-muted" />
+                            </div>
+                            <div className="space-y-2">
+                                <div className="h-4 w-full rounded bg-muted" />
+                                <div className="h-4 w-4/5 rounded bg-muted" />
+                            </div>
+                            <div className="flex gap-2 pt-2">
+                                <div className="h-5 w-14 rounded-full bg-muted" />
+                                <div className="h-5 w-16 rounded-full bg-muted" />
+                            </div>
+                        </div>
+                    ))}
+                </div>
+            ) : filteredItems.length === 0 ? (
+                <div className="text-center py-14 px-4 border-2 border-dashed rounded-2xl bg-card/40">
+                    <div className="mx-auto mb-3 flex h-12 w-12 items-center justify-center rounded-2xl bg-muted text-muted-foreground">
+                        <BookOpen className="h-6 w-6" />
+                    </div>
+                    <p className="text-base font-medium mb-1">
+                        {hasActiveFilters ? "没有符合当前筛选条件的错题" : "这里还没有收录错题"}
+                    </p>
+                    <p className="text-sm text-muted-foreground mb-5">
+                        {hasActiveFilters
+                            ? "试试放宽搜索词或重置筛选条件"
+                            : "拍照、粘贴截图或直接输入题目，AI 会自动帮你解析和归类"}
+                    </p>
+                    {hasActiveFilters && (
+                        <Button variant="outline" size="sm" onClick={resetAllFilters}>
+                            <RotateCcw className="mr-1.5 h-4 w-4" />
+                            重置所有筛选
+                        </Button>
+                    )}
+                </div>
+            ) : (
             <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
                 {filteredItems.map((item) => {
                     // 优先使用 tags 关联，回退到 knowledgePoints
@@ -354,45 +445,74 @@ export function ErrorList({ subjectId, subjectName }: ErrorListProps = {}) {
                             tags = [];
                         }
                     }
+                    const isSelected = selectedIds.has(item.id);
                     return (
                         <div key={item.id} className="relative">
                             {/* 选择模式下的复选框 */}
                             {isSelectMode && (
                                 <div
-                                    className="absolute top-2 left-2 z-10"
+                                    className="absolute top-3 left-3 z-10"
                                     onClick={(e) => toggleSelectItem(item.id, e)}
                                 >
                                     <Checkbox
-                                        checked={selectedIds.has(item.id)}
-                                        className="h-5 w-5 md:h-6 md:w-6 border-2 bg-background shadow-sm"
+                                        checked={isSelected}
+                                        className="h-5 w-5 border-2 bg-background shadow-sm"
                                     />
                                 </div>
                             )}
-                            <Link href={isSelectMode ? "#" : `/error-items/${item.id}`} onClick={(e) => isSelectMode && e.preventDefault()}>
-                                <Card className="h-full hover:border-primary/50 transition-colors cursor-pointer gap-2 pt-4">
+                            <Link
+                                href={isSelectMode ? "#" : `/error-items/${item.id}`}
+                                onClick={(e) => {
+                                    if (isSelectMode) {
+                                        toggleSelectItem(item.id, e);
+                                    }
+                                }}
+                            >
+                                <Card
+                                    className={`h-full hover:border-primary/50 hover:shadow-md transition-all cursor-pointer gap-2 pt-4 ${
+                                        isSelected ? "border-primary ring-2 ring-primary/20 bg-primary/5" : ""
+                                    }`}
+                                >
                                     <CardHeader className="pb-0">
-                                        <div className="flex justify-between items-start">
+                                        <div className={`flex justify-between items-center gap-2 ${isSelectMode ? "pl-7" : ""}`}>
                                             <Badge
                                                 variant={item.masteryLevel > 0 ? "default" : "secondary"}
-                                                className={item.masteryLevel > 0 ? "bg-green-600 hover:bg-green-700" : ""}
+                                                className={item.masteryLevel > 0 ? "bg-emerald-600 hover:bg-emerald-700" : ""}
                                             >
                                                 {item.masteryLevel > 0 ? (
                                                     <span className="flex items-center gap-1">
-                                                        <CheckCircle className="h-3 w-3 md:h-5 md:w-5" /> {t.notebook.mastered}
+                                                        <CheckCircle className="h-3 w-3" /> {t.notebook.mastered}
                                                     </span>
                                                 ) : (
                                                     <span className="flex items-center gap-1">
-                                                        <Clock className="h-3 w-3 md:h-5 md:w-5" /> {t.notebook.review}
+                                                        <Clock className="h-3 w-3" /> {t.notebook.review}
                                                     </span>
                                                 )}
                                             </Badge>
-                                            <span className="text-xs text-muted-foreground">
-                                                {format(new Date(item.createdAt), "MM/dd")}
-                                            </span>
+                                            <div className="flex items-center gap-1.5">
+                                                {!isSelectMode && (
+                                                    <Button
+                                                        variant="ghost"
+                                                        size="icon-sm"
+                                                        className="h-7 w-7 text-primary hover:bg-primary/10"
+                                                        title={t.detail?.practice || "举一反三"}
+                                                        onClick={(e) => {
+                                                            e.preventDefault();
+                                                            e.stopPropagation();
+                                                            router.push(`/practice?id=${item.id}`);
+                                                        }}
+                                                    >
+                                                        <Sparkles className="h-3.5 w-3.5" />
+                                                    </Button>
+                                                )}
+                                                <span className="text-xs text-muted-foreground">
+                                                    {format(new Date(item.createdAt), "MM/dd")}
+                                                </span>
+                                            </div>
                                         </div>
                                     </CardHeader>
                                     <CardContent>
-                                        <div className="text-sm line-clamp-3">
+                                        <div className="text-sm line-clamp-3 leading-relaxed">
                                             {(() => {
                                                 // 提取文本并清理 LaTeX/Markdown 格式
                                                 const rawText = (item.questionText || "").split('\n\n')[0]; // 取第一段
@@ -403,12 +523,12 @@ export function ErrorList({ subjectId, subjectName }: ErrorListProps = {}) {
                                                     : cleanText;
                                             })()}
                                         </div>
-                                        <div className="flex flex-wrap gap-2 mt-3">
+                                        <div className="flex flex-wrap gap-1.5 mt-3">
                                             <Badge variant={item.mistakeStatus === "wrong_attempt" ? "default" : "secondary"} className="text-xs">
                                                 {getMistakeStatusLabel(item.mistakeStatus, language)}
                                             </Badge>
                                         </div>
-                                        <div className="flex flex-wrap gap-2 mt-3">
+                                        <div className="flex flex-wrap gap-1.5 mt-2.5">
                                             {(expandedTags.has(item.id) ? tags : tags.slice(0, 3)).map((tag: string) => (
                                                 <Badge
                                                     key={tag}
@@ -446,6 +566,7 @@ export function ErrorList({ subjectId, subjectName }: ErrorListProps = {}) {
                     );
                 })}
             </div>
+            )}
 
             {/* 分页器 */}
             <Pagination
@@ -458,25 +579,36 @@ export function ErrorList({ subjectId, subjectName }: ErrorListProps = {}) {
 
             {/* 多选模式底部操作栏 */}
             {isSelectMode && (
-                <div className="fixed bottom-0 left-0 right-0 bg-background border-t shadow-lg p-4 z-50">
-                    <div className="max-w-6xl mx-auto flex items-center justify-between gap-4">
-                        <span className="text-sm text-muted-foreground">
+                <div className="fixed bottom-16 lg:bottom-0 left-0 right-0 bg-card/95 backdrop-blur-md border-t shadow-lg p-3.5 z-50">
+                    <div className="max-w-6xl mx-auto flex flex-wrap items-center justify-between gap-3">
+                        <span className="text-sm font-medium text-muted-foreground">
                             {(t.notebook?.selectedCount || "{count} selected").replace("{count}", selectedIds.size.toString())}
                         </span>
-                        <div className="flex gap-2">
+                        <div className="flex flex-wrap gap-2">
                             <Button
                                 variant="outline"
+                                size="sm"
                                 onClick={toggleSelectMode}
                             >
-                                <X className="mr-2 h-4 w-4 md:h-6 md:w-6" />
+                                <X className="mr-1.5 h-4 w-4" />
                                 {t.notebook?.cancelSelect || "取消"}
                             </Button>
                             <Button
+                                variant="default"
+                                size="sm"
+                                onClick={handleCreatePaperFromSelected}
+                                disabled={selectedIds.size === 0}
+                            >
+                                <Sparkles className="mr-1.5 h-4 w-4" />
+                                AI 专项出卷
+                            </Button>
+                            <Button
                                 variant="destructive"
+                                size="sm"
                                 onClick={handleBatchDelete}
                                 disabled={selectedIds.size === 0 || isDeleting}
                             >
-                                <Trash2 className="mr-2 h-4 w-4 md:h-6 md:w-6" />
+                                <Trash2 className="mr-1.5 h-4 w-4" />
                                 {t.notebook?.deleteSelected || "删除选中"}
                             </Button>
                         </div>

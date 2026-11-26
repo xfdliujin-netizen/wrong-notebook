@@ -30,6 +30,7 @@ model User {
   practiceRecords PracticeRecord[]
   customTags      KnowledgeTag[] // User's custom tags
   draws           DrawRecord[] // 抽奖记录
+  examPapers      ExamPaper[]
 }
 
 // 统一知识点标签表 (支持无限层级)
@@ -115,6 +116,7 @@ model ErrorItem {
   updatedAt DateTime @updatedAt
 
   reviewSchedules ReviewSchedule[]
+  practiceRecords PracticeRecord[]
 }
 
 model ReviewSchedule {
@@ -138,7 +140,88 @@ model PracticeRecord {
   difficulty String? // "easy", "medium", "hard", "harder"
   isCorrect  Boolean?
 
+  // 自学习闭环：关联到具体错题与作答详情（均可空，兼容历史数据）
+  errorItemId     String?
+  errorItem       ErrorItem? @relation(fields: [errorItemId], references: [id], onDelete: SetNull)
+  selfRating      String? // mastered | partial | still_confused
+  aiScore         Int?
+  aiFeedback      String?
+  questionText    String?
+  answerText      String?
+  analysis        String?
+  userAnswer      String?
+  userNotes       String?
+  knowledgePoints String? // JSON array
+  sourceType      String  @default("similar") // similar | paper | review
+  examPaperItemId String?
+
   createdAt DateTime @default(now())
+
+  @@index([userId, createdAt])
+  @@index([errorItemId, createdAt])
+}
+
+// ============================================================
+//  AI 智能试卷（按薄弱点 + 遗忘曲线自动组卷）
+// ============================================================
+
+model ExamPaper {
+  id     String @id @default(cuid())
+  userId String
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  title           String
+  subject         String?
+  subjectId       String?
+  strategy        String    @default("adaptive") // adaptive | review_due | weak_points | custom
+  status          String    @default("draft") // draft | in_progress | completed
+  targetTags      String? // JSON array
+  profileSnapshot String? // JSON
+  totalScore      Int       @default(100)
+  earnedScore     Int?
+  correctCount    Int       @default(0)
+  totalCount      Int       @default(0)
+  completedAt     DateTime?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  items ExamPaperItem[]
+
+  @@index([userId, createdAt])
+  @@index([userId, status])
+}
+
+model ExamPaperItem {
+  id      String    @id @default(cuid())
+  paperId String
+  paper   ExamPaper @relation(fields: [paperId], references: [id], onDelete: Cascade)
+
+  orderIndex Int
+  itemType   String @default("targeted_variant") // review_original | targeted_variant | challenge_synthesis
+  difficulty String @default("medium")
+  points     Int    @default(10)
+
+  sourceErrorId    String?
+  questionText     String
+  answerText       String
+  analysis         String
+  knowledgePoints  String? // JSON array
+  targetReason     String?
+  originalImageUrl String?
+
+  userAnswer    String?
+  userNotes     String?
+  isCorrect     Boolean?
+  selfRating    String?
+  earnedPoints  Int?
+  aiFeedback    String?
+  savedToErrorId String?
+  answeredAt    DateTime?
+
+  createdAt DateTime @default(now())
+
+  @@index([paperId, orderIndex])
 }
 
 // ============================================================

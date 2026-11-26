@@ -1,5 +1,7 @@
 import OpenAI from "openai";
 import { AIService, ParsedQuestion, DifficultyLevel, AIConfig, ReanswerQuestionResult, GeogebraAnalysisResult } from "./types";
+import type { GradeAnswerInput, GradeAnswerResult, SynthesisQuestionInput, SimilarQuestionLearningContext } from './types';
+import { parseGradeAnswerResponse } from './grade-parser';
 import { generateAnalyzePrompt, generateSimilarQuestionPrompt, generateGeogebraPrompt } from './prompts';
 import { getAppConfig } from '../config';
 import { safeParseParsedQuestion } from './schema';
@@ -367,10 +369,11 @@ export class OpenAIProvider implements AIService {
         }
     }
 
-    async generateSimilarQuestion(originalQuestion: string, knowledgePoints: string[], language: 'zh' | 'en' = 'zh', difficulty: DifficultyLevel = 'medium', gradeSemester?: string | null): Promise<ParsedQuestion> {
+    async generateSimilarQuestion(originalQuestion: string, knowledgePoints: string[], language: 'zh' | 'en' = 'zh', difficulty: DifficultyLevel = 'medium', gradeSemester?: string | null, learningContext?: SimilarQuestionLearningContext): Promise<ParsedQuestion> {
         const config = getAppConfig();
         const systemPrompt = generateSimilarQuestionPrompt(language, originalQuestion, knowledgePoints, difficulty, {
-            customTemplate: config.prompts?.similar
+            customTemplate: config.prompts?.similar,
+            learningContext
         }, gradeSemester);
         const userPrompt = `\nOriginal Question: "${originalQuestion}"\nKnowledge Points: ${knowledgePoints.join(", ")}\n    `;
 
@@ -420,6 +423,53 @@ export class OpenAIProvider implements AIService {
         }
     }
 
+    async gradePracticeAnswer(input: GradeAnswerInput): Promise<GradeAnswerResult> {
+        const { generateGradeAnswerPrompt } = await import('./prompts');
+        const prompt = generateGradeAnswerPrompt(input);
+        try {
+            const response = await this.openai.chat.completions.create(
+                this.withThinking({
+                    model: this.model,
+                    messages: [
+                        { role: "system", content: prompt },
+                        { role: "user", content: "请批改上述学生作答。" },
+                    ],
+                    max_tokens: 4096,
+                }) as any
+            );
+            const text = response.choices[0]?.message?.content || "";
+            if (!text) throw new Error("Empty response from AI");
+            return parseGradeAnswerResponse(text);
+        } catch (error) {
+            logger.error({ error }, 'Error during practice answer grading');
+            this.handleError(error);
+            throw error;
+        }
+    }
+
+    async generateSynthesisQuestion(input: SynthesisQuestionInput): Promise<ParsedQuestion> {
+        const { generateSynthesisQuestionPrompt } = await import('./prompts');
+        const prompt = generateSynthesisQuestionPrompt(input);
+        try {
+            const response = await this.openai.chat.completions.create(
+                this.withThinking({
+                    model: this.model,
+                    messages: [
+                        { role: "system", content: prompt },
+                        { role: "user", content: "请按要求原创一道综合练习题。" },
+                    ],
+                    max_tokens: 32768,
+                }) as any
+            );
+            const text = response.choices[0]?.message?.content || "";
+            if (!text) throw new Error("Empty response from AI");
+            return this.parseResponse(text);
+        } catch (error) {
+            logger.error({ error }, 'Error during synthesis question generation');
+            this.handleError(error);
+            throw error;
+        }
+    }
     async reanswerQuestion(questionText: string, language: 'zh' | 'en' = 'zh', subject?: string | null, imageBase64?: string, gradeSemester?: string | null): Promise<ReanswerQuestionResult> {
         const { generateReanswerPrompt } = await import('./prompts');
         const prompt = generateReanswerPrompt(language, questionText, subject, undefined, gradeSemester);

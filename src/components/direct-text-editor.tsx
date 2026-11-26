@@ -13,6 +13,7 @@ import { NotebookSelector } from "@/components/notebook-selector";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { inferSubjectFromName } from "@/lib/knowledge-tags";
 import type { MistakeStatus } from "@/lib/mistake-status";
+import { useToast } from "@/components/ui/toast-provider";
 
 interface DirectTextEditorProps {
     onSubmit: (data: {
@@ -34,6 +35,7 @@ interface DirectTextEditorProps {
 
 export function DirectTextEditor({ onSubmit, defaultNotebookId, defaultNotebookName, isSaving }: DirectTextEditorProps) {
     const { t } = useLanguage();
+    const toast = useToast();
     const [previewField, setPreviewField] = useState<string | null>(null);
 
     const [questionText, setQuestionText] = useState("");
@@ -50,7 +52,7 @@ export function DirectTextEditor({ onSubmit, defaultNotebookId, defaultNotebookN
     const handleSubmit = async () => {
         if (!questionText.trim()) return;
         if (!subjectId) {
-            alert(t.editor.messages?.selectNotebook || "请选择错题本");
+            toast.warning(t.editor.messages?.selectNotebook || "请选择错题本");
             return;
         }
 

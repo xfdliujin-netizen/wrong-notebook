@@ -61,6 +61,13 @@ export async function GET(req: Request) {
             where: userFilter,
         });
 
+        const examPapers = typeof prisma.examPaper?.findMany === 'function'
+            ? await prisma.examPaper.findMany({
+                where: userFilter,
+                include: { items: { orderBy: { orderIndex: 'asc' } } },
+            })
+            : [];
+
         const exportData = {
             version: 1,
             exportedAt: new Date().toISOString(),
@@ -78,6 +85,7 @@ export async function GET(req: Request) {
             errorItems,
             reviewSchedules,
             practiceRecords,
+            examPapers,
         };
 
         logger.info({

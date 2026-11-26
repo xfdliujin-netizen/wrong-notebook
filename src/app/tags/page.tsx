@@ -6,13 +6,15 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import Link from "next/link";
-import { TrendingUp, Plus, Trash2, ChevronDown, ChevronRight, House, Loader2 } from "lucide-react";
+import { TrendingUp, Plus, Trash2, ChevronDown, ChevronRight, Loader2, Sparkles } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { BackButton } from "@/components/ui/back-button";
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { apiClient } from "@/lib/api-client";
 import { TagStats, TagStatsResponse } from "@/types/api";
+import { useToast } from "@/components/ui/toast-provider";
+import { useConfirm } from "@/components/ui/confirm-dialog";
 
 // 标签树节点类型
 interface TagTreeNode {
@@ -40,6 +42,8 @@ type SubjectKey = typeof SUBJECTS[number]['key'];
 
 export default function TagsPage() {
     const { t } = useLanguage();
+    const toast = useToast();
+    const confirmDialog = useConfirm();
     const [stats, setStats] = useState<TagStats[]>([]);
     const [loading, setLoading] = useState(true);
 
@@ -139,7 +143,7 @@ export default function TagsPage() {
     // 添加自定义标签
     const handleAddCustomTag = async () => {
         if (!newTagName.trim()) {
-            alert(t.tags?.custom?.enterName || "Please enter tag name");
+            toast.warning(t.tags?.custom?.enterName || "Please enter tag name");
             return;
         }
 
@@ -154,12 +158,13 @@ export default function TagsPage() {
             // 刷新
             await fetchCustomTags();
             await fetchTags(newTagSubject);
-            alert(t.tags?.custom?.success || "Tag added successfully!");
-        } catch (error: any) {
-            if (error?.message?.includes('409')) {
-                alert(t.tags?.custom?.exists || "Tag already exists");
+            toast.success(t.tags?.custom?.success || "Tag added successfully!");
+        } catch (error: unknown) {
+            const err = error as { message?: string };
+            if (err?.message?.includes('409')) {
+                toast.warning(t.tags?.custom?.exists || "Tag already exists");
             } else {
-                alert("Failed to add tag");
+                toast.error("Failed to add tag");
             }
         } finally {
             setSubmitting(false);
@@ -168,17 +173,23 @@ export default function TagsPage() {
 
     // 删除自定义标签
     const handleRemoveCustomTag = async (tagId: string, tagName: string, subject: SubjectKey) => {
-        if (!confirm((t.tags?.custom?.deleteConfirm || "Are you sure you want to delete tag \"{tag}\"?").replace("{tag}", tagName))) {
-            return;
-        }
+        const ok = await confirmDialog({
+            title: t.common?.delete || "删除标签",
+            description: (t.tags?.custom?.deleteConfirm || "Are you sure you want to delete tag \"{tag}\"?").replace("{tag}", tagName),
+            confirmText: t.common?.delete || "删除",
+            cancelText: t.common?.cancel || "取消",
+            variant: "destructive",
+        });
+        if (!ok) return;
 
         try {
             await apiClient.delete(`/api/tags?id=${tagId}`);
             await fetchCustomTags();
             await fetchTags(subject);
+            toast.success("标签已删除");
         } catch (error) {
             console.error("Failed to delete tag:", error);
-            alert("Failed to delete tag");
+            toast.error("Failed to delete tag");
         }
     };
 
@@ -441,10 +452,18 @@ export default function TagsPage() {
                     {stats.slice(0, 20).map((stat) => {
                         const percentage = (stat.count / maxCount) * 100;
                         return (
-                            <div key={stat.tag} className="space-y-1">
-                                <div className="flex justify-between items-center text-sm">
-                                    <span className="font-medium">{stat.tag}</span>
-                                    <span className="text-muted-foreground">{stat.count} {t.tags?.stats?.count || "times"}</span>
+                            <div key={stat.tag} className="space-y-1.5">
+                                <div className="flex justify-between items-center gap-2 text-sm">
+                                    <span className="font-medium truncate">{stat.tag}</span>
+                                    <div className="flex items-center gap-2 shrink-0">
+                                        <span className="text-xs text-muted-foreground">{stat.count} {t.tags?.stats?.count || "times"}</span>
+                                        <Link href={`/papers?strategy=weak_points&tag=${encodeURIComponent(stat.tag)}`}>
+                                            <Button variant="ghost" size="sm" className="h-6 px-2 text-xs text-primary">
+                                                <Sparkles className="mr-1 h-3 w-3" />
+                                                靶向出卷
+                                            </Button>
+                                        </Link>
+                                    </div>
                                 </div>
                                 <div className="h-2 bg-muted rounded-full overflow-hidden">
                                     <div className="h-full bg-primary transition-all" style={{ width: `${percentage}%` }} />
@@ -462,17 +481,10 @@ export default function TagsPage() {
             <div className="flex items-center gap-4 mb-6">
                 <BackButton fallbackUrl="/" />
                 <div>
-                    <h1 className="text-3xl font-bold">{t.tags?.title || "Tag Management"}</h1>
-                    <p className="text-muted-foreground mt-1">
+                    <h1 className="text-2xl sm:text-3xl font-bold">{t.tags?.title || "Tag Management"}</h1>
+                    <p className="text-muted-foreground text-sm sm:text-base mt-1">
                         {t.tags?.subtitle || "View and manage knowledge point tags"}
                     </p>
-                </div>
-                <div className="ml-auto flex items-center">
-                    <Link href="/">
-                        <Button variant="ghost" size="icon">
-                            <House className="h-5 w-5 md:h-6 md:w-6" />
-                        </Button>
-                    </Link>
                 </div>
             </div>
 

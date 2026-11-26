@@ -3,6 +3,7 @@ import { Geist, Geist_Mono } from "next/font/google";
 import "./globals.css";
 import { Providers } from "@/components/providers";
 import { BootDiagnostics } from "@/components/boot-diagnostics";
+import { AppShell } from "@/components/app-shell";
 
 const geistSans = Geist({
   variable: "--font-geist-sans",
@@ -131,7 +132,9 @@ export default function RootLayout({
         <script dangerouslySetInnerHTML={{ __html: EARLY_ERROR_HOOK }} />
         <BootDiagnostics />
         <Providers>
-          {children}
+          <AppShell>
+            {children}
+          </AppShell>
         </Providers>
       </body>
     </html>

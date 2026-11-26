@@ -75,6 +75,17 @@ interface ImportData {
         subject: string | null;
         difficulty: string | null;
         isCorrect: boolean | null;
+        errorItemId?: string | null;
+        selfRating?: string | null;
+        aiScore?: number | null;
+        aiFeedback?: string | null;
+        questionText?: string | null;
+        answerText?: string | null;
+        analysis?: string | null;
+        userAnswer?: string | null;
+        userNotes?: string | null;
+        knowledgePoints?: string | null;
+        sourceType?: string | null;
         createdAt: string;
     }>;
 }
@@ -328,12 +339,24 @@ export async function POST(req: Request) {
             // 6. 导入 practice records
             for (const record of (body.practiceRecords || [])) {
                 const targetUserId = importAll ? record.userId : user.id;
+                const mappedErrorId = record.errorItemId ? errorItemIdMap.get(record.errorItemId) : undefined;
                 await tx.practiceRecord.create({
                     data: {
                         userId: targetUserId,
                         subject: record.subject,
                         difficulty: record.difficulty,
                         isCorrect: record.isCorrect,
+                        ...(mappedErrorId ? { errorItemId: mappedErrorId } : {}),
+                        ...(record.selfRating ? { selfRating: record.selfRating } : {}),
+                        ...(typeof record.aiScore === 'number' ? { aiScore: record.aiScore } : {}),
+                        ...(record.aiFeedback ? { aiFeedback: record.aiFeedback } : {}),
+                        ...(record.questionText ? { questionText: record.questionText } : {}),
+                        ...(record.answerText ? { answerText: record.answerText } : {}),
+                        ...(record.analysis ? { analysis: record.analysis } : {}),
+                        ...(record.userAnswer ? { userAnswer: record.userAnswer } : {}),
+                        ...(record.userNotes ? { userNotes: record.userNotes } : {}),
+                        ...(record.knowledgePoints ? { knowledgePoints: record.knowledgePoints } : {}),
+                        ...(record.sourceType ? { sourceType: record.sourceType } : {}),
                         createdAt: safeParseDate(record.createdAt),
                     },
                 });

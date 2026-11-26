@@ -3,6 +3,12 @@
  * This module provides centralized prompt management
  */
 
+import type {
+  SimilarQuestionLearningContext,
+  GradeAnswerInput,
+  SynthesisQuestionInput,
+} from './types';
+
 /**
  * 将 gradeSemester 字符串转换为年级数字（用于标签过滤）
  * 支持格式：初一/七年级/7年级/小学三年级/高一 等
@@ -104,6 +110,7 @@ export interface PromptOptions {
     tags: string[];
   }[];
   customTemplate?: string; // Custom template to override default
+  learningContext?: SimilarQuestionLearningContext; // 学生个性化学习画像（仅相似题使用）
   // Pre-fetched tags from database (optional, per subject)
   prefetchedMathTags?: string[];
   prefetchedPhysicsTags?: string[];
@@ -281,6 +288,7 @@ export const DEFAULT_SIMILAR_TEMPLATE = `你是一位资深的K12教育题目生
 ###关键格式与内容约束 (CRITICAL RULES) !!!
 1. **纯文本**：内容作为纯文本处理，**不要转义反斜杠**。
 
+{{learning_context}}
 {{grade_instruction}}
 {{provider_hints}}`;
 
@@ -464,6 +472,7 @@ export function generateSimilarQuestionPrompt(
     language_instruction: langInstruction,
     original_question: originalQuestion.replace(/"/g, '\\"').replace(/\n/g, '\\n'), // Escape for template safety
     knowledge_points: knowledgePoints.join(", "),
+    learning_context: formatLearningContextInstruction(options?.learningContext),
     grade_instruction: generateGradeInstruction(gradeSemester),
     provider_hints: options?.providerHints || ''
   }).trim() + '\n\n' + MATH_RENDERING_INSTRUCTIONS;
@@ -680,5 +689,176 @@ export function generateReanswerPrompt(
     subject_hint: subjectHint,
     grade_instruction: generateGradeInstruction(gradeSemester),
     provider_hints: options?.providerHints || ''
+  }).trim() + '\n\n' + MATH_RENDERING_INSTRUCTIONS;
+}
+
+/**
+ * 将学生个性化学习画像格式化为提示词片段；无任何信号时返回空字符串
+ */
+export function formatLearningContextInstruction(ctx?: SimilarQuestionLearningContext): string {
+  if (!ctx) return '';
+  const lines: string[] = [];
+  const statusLabel: Record<string, string> = {
+    wrong_attempt: '学生做错了',
+    not_attempted: '学生完全不会做',
+  };
+  if (ctx.mistakeStatus && statusLabel[ctx.mistakeStatus]) lines.push(`- 原题作答情况：${statusLabel[ctx.mistakeStatus]}`);
+  if (ctx.wrongAnswerText?.trim()) lines.push(`- 学生的错误作答：${ctx.wrongAnswerText.trim().slice(0, 600)}`);
+  if (ctx.mistakeAnalysis?.trim()) lines.push(`- 错因分析：${ctx.mistakeAnalysis.trim().slice(0, 600)}`);
+  if (ctx.userNotes?.trim()) lines.push(`- 学生笔记：${ctx.userNotes.trim().slice(0, 300)}`);
+  if (ctx.tagMasterySummary?.trim()) lines.push(`- 相关知识点掌握情况：${ctx.tagMasterySummary.trim()}`);
+  if (ctx.practiceAccuracySummary?.trim()) lines.push(`- 近期练习表现：${ctx.practiceAccuracySummary.trim()}`);
+  if (ctx.recurringMistakePatterns && ctx.recurringMistakePatterns.length > 0) {
+    lines.push(`- 同类知识点上反复出现的错因：${ctx.recurringMistakePatterns.slice(0, 5).join('；')}`);
+  }
+  const recent = (ctx.recentPracticedQuestions || []).filter(q => q && q.trim()).slice(0, 5);
+  if (lines.length === 0 && recent.length === 0) return '';
+
+  let out = '\n【学生个性化错题画像与防重复约束】\n';
+  if (lines.length > 0) {
+    out += lines.join('\n') + '\n';
+    out += '请针对上述错因与薄弱环节设计变式：保持核心考点不变，但要让学生在“易错步骤”上被重点训练，不要生成与学生已掌握内容无关的题。\n';
+  }
+  if (recent.length > 0) {
+    out += '以下题目学生最近已经练过，新题必须与它们在情境、数据和设问方式上明显不同，禁止重复：\n';
+    out += recent.map((q, i) => `${i + 1}. ${q.replace(/\s+/g, ' ').slice(0, 160)}`).join('\n') + '\n';
+  }
+  return out;
+}
+
+export const DEFAULT_GRADE_ANSWER_TEMPLATE = `你是一位严谨且耐心的阅卷老师。请根据题目、标准答案和解析，批改学生的作答，并指出错误发生的具体步骤。
+
+{{language_instruction}}
+
+【题目】
+{{question_text}}
+
+【标准答案】
+{{standard_answer}}
+
+【参考解析】
+{{analysis}}
+
+【知识点】
+{{knowledge_points}}
+
+【学生作答】
+{{user_answer}}
+
+【学生解题思路（可选）】
+{{user_notes}}
+
+【输出要求】
+你的响应必须严格使用以下标签格式，不要输出其他内容，不要使用 JSON 或代码块：
+
+<is_correct>
+true 或 false（最终结果与标准答案等价才算 true；过程有小疏漏但结果正确可 true 并在 feedback 中说明）
+</is_correct>
+
+<score>
+0-100 的整数
+</score>
+
+<feedback>
+简要点评学生的作答（2-4 句）
+</feedback>
+
+<error_step>
+如果有错误，指出错在哪一步、为什么错；全部正确则留空
+</error_step>
+
+<suggestion>
+给出针对性的改进建议（1-2 句）
+</suggestion>`;
+
+export const DEFAULT_SYNTHESIS_QUESTION_TEMPLATE = `你是一位资深的 K12 命题专家。请根据学生的薄弱知识点，原创一道高质量的综合练习题。
+
+{{language_instruction}}
+
+【学科】{{subject}}
+【目标知识点】{{knowledge_points}}
+【难度】{{difficulty_level}}：{{difficulty_instruction}}
+{{weakness_summary}}
+{{recurring_mistakes}}
+{{sample_questions}}
+{{avoid_questions}}
+
+【命题要求】
+1. 必须覆盖目标知识点，答案唯一且可验证，无知识性错误。
+2. 题目应与学生的错题相关但不得照抄样题。
+3. 需要给出完整解答与详细解析。
+
+【输出要求】
+你的响应必须严格使用以下标签格式，不要使用 JSON 或代码块：
+
+<subject>
+学科名称
+</subject>
+
+<knowledge_points>
+知识点1, 知识点2
+</knowledge_points>
+
+<question_text>
+题目全文（选择题请包含选项）
+</question_text>
+
+<answer_text>
+标准答案
+</answer_text>
+
+<analysis>
+详细解析
+</analysis>
+
+{{grade_instruction}}`;
+
+/**
+ * 生成「AI 批改」提示词
+ */
+export function generateGradeAnswerPrompt(input: GradeAnswerInput): string {
+  const lang = input.language === 'en'
+    ? 'Please write feedback in English.'
+    : 'IMPORTANT: feedback、error_step、suggestion 必须使用简体中文。';
+  return replaceVariables(DEFAULT_GRADE_ANSWER_TEMPLATE, {
+    language_instruction: lang,
+    question_text: input.questionText,
+    standard_answer: input.standardAnswer,
+    analysis: input.analysis,
+    knowledge_points: (input.knowledgePoints || []).join(', ') || '（未提供）',
+    user_answer: input.userAnswer,
+    user_notes: input.userNotes?.trim() || '（未提供）',
+  }).trim() + '\n\n' + MATH_RENDERING_INSTRUCTIONS;
+}
+
+/**
+ * 生成「综合拔高题」提示词（用于 AI 智能组卷）
+ */
+export function generateSynthesisQuestionPrompt(input: SynthesisQuestionInput): string {
+  const lang = input.language === 'en'
+    ? 'Please ensure the question is in English.'
+    : "IMPORTANT: 题目与答案使用与学科一致的语言（英语学科可使用英文题干），解析必须使用简体中文。";
+  const difficulty = input.difficulty || 'hard';
+  const difficultyInstruction = {
+    easy: '基础题，直接考查概念与基本方法。',
+    medium: '中等难度，与课本例题相当。',
+    hard: '较难，综合多个知识点或需要多步推理。',
+    harder: '挑战题，需要深入理解与灵活转化。',
+  }[difficulty];
+  const list = (title: string, arr?: string[]) =>
+    arr && arr.filter(Boolean).length > 0
+      ? `【${title}】\n` + arr.filter(Boolean).slice(0, 5).map((s, i) => `${i + 1}. ${s.replace(/\s+/g, ' ').slice(0, 200)}`).join('\n')
+      : '';
+  return replaceVariables(DEFAULT_SYNTHESIS_QUESTION_TEMPLATE, {
+    language_instruction: lang,
+    subject: input.subject,
+    knowledge_points: input.knowledgePoints.join(', '),
+    difficulty_level: difficulty.toUpperCase(),
+    difficulty_instruction: difficultyInstruction,
+    weakness_summary: input.weaknessSummary ? `【学生薄弱情况】${input.weaknessSummary}` : '',
+    recurring_mistakes: list('学生反复出现的错因', input.recurringMistakes),
+    sample_questions: list('学生做错过的相关题目（仅供参考，不得照抄）', input.sampleQuestions),
+    avoid_questions: list('近期已出过的题目（必须避免重复）', input.avoidQuestions),
+    grade_instruction: generateGradeInstruction(input.gradeSemester),
   }).trim() + '\n\n' + MATH_RENDERING_INSTRUCTIONS;
 }

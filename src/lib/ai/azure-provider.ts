@@ -1,6 +1,8 @@
 import { AzureOpenAI } from "openai";
 import { AIService, ParsedQuestion, DifficultyLevel, ReanswerQuestionResult, GeogebraAnalysisResult } from "./types";
-import { generateAnalyzePrompt, generateSimilarQuestionPrompt, generateReanswerPrompt, generateGeogebraPrompt } from './prompts';
+import type { GradeAnswerInput, GradeAnswerResult, SynthesisQuestionInput, SimilarQuestionLearningContext } from './types';
+import { parseGradeAnswerResponse } from './grade-parser';
+import { generateAnalyzePrompt, generateSimilarQuestionPrompt, generateReanswerPrompt, generateGeogebraPrompt, generateGradeAnswerPrompt, generateSynthesisQuestionPrompt } from './prompts';
 import { getAppConfig } from '../config';
 import { safeParseParsedQuestion } from './schema';
 import { getMathTagsFromDB, getTagsFromDB } from './tag-service';
@@ -235,11 +237,13 @@ export class AzureOpenAIProvider implements AIService {
         knowledgePoints: string[],
         language: 'zh' | 'en' = 'zh',
         difficulty: DifficultyLevel = 'medium',
-        gradeSemester?: string | null
+        gradeSemester?: string | null,
+        learningContext?: SimilarQuestionLearningContext
     ): Promise<ParsedQuestion> {
         const config = getAppConfig();
         const systemPrompt = generateSimilarQuestionPrompt(language, originalQuestion, knowledgePoints, difficulty, {
-            customTemplate: config.prompts?.similar
+            customTemplate: config.prompts?.similar,
+            learningContext
         }, gradeSemester);
         const userPrompt = `
 Original Question: "${originalQuestion}"
@@ -296,6 +300,47 @@ Knowledge Points: ${knowledgePoints.join(", ")}
         }
     }
 
+    async gradePracticeAnswer(input: GradeAnswerInput): Promise<GradeAnswerResult> {
+        const prompt = generateGradeAnswerPrompt(input);
+        try {
+            const response = await this.client.chat.completions.create({
+                model: this.deployment,
+                messages: [
+                    { role: "system", content: prompt },
+                    { role: "user", content: "请批改上述学生作答。" },
+                ],
+                max_tokens: 4096,
+            });
+            const text = response.choices[0]?.message?.content || "";
+            if (!text) throw new Error("Empty response from AI");
+            return parseGradeAnswerResponse(text);
+        } catch (error) {
+            logger.error({ error }, 'Error during practice answer grading');
+            this.handleError(error);
+            throw error;
+        }
+    }
+
+    async generateSynthesisQuestion(input: SynthesisQuestionInput): Promise<ParsedQuestion> {
+        const prompt = generateSynthesisQuestionPrompt(input);
+        try {
+            const response = await this.client.chat.completions.create({
+                model: this.deployment,
+                messages: [
+                    { role: "system", content: prompt },
+                    { role: "user", content: "请按要求原创一道综合练习题。" },
+                ],
+                max_tokens: 8192,
+            });
+            const text = response.choices[0]?.message?.content || "";
+            if (!text) throw new Error("Empty response from AI");
+            return this.parseResponse(text);
+        } catch (error) {
+            logger.error({ error }, 'Error during synthesis question generation');
+            this.handleError(error);
+            throw error;
+        }
+    }
     async reanswerQuestion(
         questionText: string,
         language: 'zh' | 'en' = 'zh',

@@ -12,10 +12,12 @@ import { AnalyzeResponse, Notebook, RuntimeConfig } from "@/types/api";
 import { Button } from "@/components/ui/button";
 import { useLanguage } from "@/contexts/LanguageContext";
 import { processImageFile } from "@/lib/image-utils";
-import { ArrowLeft, Upload, PenLine } from "lucide-react";
+import { ArrowLeft, Upload, PenLine, FileEdit } from "lucide-react";
 import { ProgressFeedback, ProgressStatus } from "@/components/ui/progress-feedback";
 import { frontendLogger } from "@/lib/frontend-logger";
 import { TextInputZone } from "@/components/text-input-zone";
+import { DirectTextEditor } from "@/components/direct-text-editor";
+import { useToast } from "@/components/ui/toast-provider";
 
 export default function AddErrorPage() {
     const params = useParams();
@@ -27,21 +29,17 @@ export default function AddErrorPage() {
     const [parsedData, setParsedData] = useState<ParsedQuestion | null>(null);
     const [currentImage, setCurrentImage] = useState<string | null>(null);
     const { t, language } = useLanguage();
+    const toast = useToast();
     const [notebook, setNotebook] = useState<Notebook | null>(null);
     const [config, setConfig] = useState<RuntimeConfig | null>(null);
 
-    // Input mode: "image" for photo upload, "text" for manual text input
-    const [inputMode, setInputMode] = useState<"image" | "text">("image");
-
-    // Cropper state
+    const [inputMode, setInputMode] = useState<"image" | "text" | "direct">("image");
     const [croppingImage, setCroppingImage] = useState<string | null>(null);
     const [isCropperOpen, setIsCropperOpen] = useState(false);
 
-    // Timeout Config
     const aiTimeout = config?.timeouts?.analyze || 180000;
     const safetyTimeout = aiTimeout + 10000;
 
-    // Cleanup Blob URL to prevent memory leak
     useEffect(() => {
         return () => {
             if (croppingImage) {
@@ -51,7 +49,6 @@ export default function AddErrorPage() {
     }, [croppingImage]);
 
     useEffect(() => {
-        // Fetch notebook info
         apiClient.get<Notebook>(`/api/notebooks/${notebookId}`)
             .then(data => setNotebook(data))
             .catch(err => {
@@ -59,7 +56,6 @@ export default function AddErrorPage() {
                 router.push("/notebooks");
             });
 
-        // Fetch only non-secret runtime settings; full AI settings are admin-only.
         apiClient.get<RuntimeConfig>("/api/runtime-config")
             .then(data => {
                 setConfig(data);
@@ -72,7 +68,6 @@ export default function AddErrorPage() {
             .catch(err => console.error("Failed to fetch config:", err));
     }, [notebookId, router]);
 
-    // Simulate progress for smoother UX with timeout protection
     useEffect(() => {
         let interval: NodeJS.Timeout;
         let timeout: NodeJS.Timeout;
@@ -85,7 +80,6 @@ export default function AddErrorPage() {
                 });
             }, 500);
 
-            // Safety timeout: auto-reset after configurable time to prevent stuck overlay
             timeout = setTimeout(() => {
                 console.warn('[Progress] Safety timeout triggered - resetting analysisStep');
                 setAnalysisStep('idle');
@@ -109,141 +103,60 @@ export default function AddErrorPage() {
         handleAnalyze(file);
     };
 
-    const handleAnalyze = async (file: File) => {
-        const startTime = Date.now();
-        frontendLogger.info('[AddAnalyze]', 'Starting analysis flow', {
-            timeoutSettings: {
-                apiTimeout: aiTimeout,
-                safetyTimeout
+    const resolveErrorMessage = (error: unknown): string => {
+        const err = error as { data?: { message?: string }; message?: string; status?: number };
+        let errorMessage = t.common.messages?.analysisFailed || 'Analysis failed';
+        const backendErrorType = err?.data?.message;
+        if (backendErrorType && typeof backendErrorType === 'string') {
+            if (t.errors && typeof t.errors === 'object' && backendErrorType in t.errors) {
+                const mappedError = (t.errors as Record<string, unknown>)[backendErrorType];
+                if (typeof mappedError === 'string') return mappedError;
             }
-        });
+            return backendErrorType;
+        }
+        if (err?.message?.includes('fetch') || err?.message?.includes('network')) {
+            return t.errors?.AI_CONNECTION_FAILED || '网络连接失败';
+        }
+        if (typeof err?.data === 'string') {
+            errorMessage += ` (${err.status || 'Error'})`;
+        }
+        return errorMessage;
+    };
 
+    const handleAnalyze = async (file: File) => {
         try {
-            frontendLogger.info('[AddAnalyze]', 'Step 1/5: Compressing image');
             setAnalysisStep('compressing');
             const base64Image = await processImageFile(file);
             setCurrentImage(base64Image);
-            frontendLogger.info('[AddAnalyze]', 'Image compressed successfully', {
-                size: base64Image.length
-            });
 
-            frontendLogger.info('[AddAnalyze]', 'Step 2/5: Calling API endpoint /api/analyze');
             setAnalysisStep('analyzing');
-            const apiStartTime = Date.now();
             const data = await apiClient.post<AnalyzeResponse>("/api/analyze", {
                 imageBase64: base64Image,
                 language: language,
                 subjectId: notebookId
-            }, { timeout: aiTimeout }); // Use configured timeout
-            const apiDuration = Date.now() - apiStartTime;
-            frontendLogger.info('[AddAnalyze]', 'API response received, validating data', {
-                apiDuration
-            });
+            }, { timeout: aiTimeout });
 
-            // Validate response data
             if (!data || typeof data !== 'object') {
-                frontendLogger.error('[AddAnalyze]', 'Validation failed - invalid response data', {
-                    data
-                });
-                throw new Error('Invalid API response: data is null or not an object');
+                throw new Error('Invalid API response');
             }
-            frontendLogger.info('[AddAnalyze]', 'Response data validated successfully');
 
-            frontendLogger.info('[AddAnalyze]', 'Step 3/5: Setting processing state and progress to 100%');
             setAnalysisStep('processing');
             setProgress(100);
-            frontendLogger.info('[AddAnalyze]', 'Progress updated to 100%');
-
-            frontendLogger.info('[AddAnalyze]', 'Step 4/5: Setting parsed data into state');
-            const dataSize = JSON.stringify(data).length;
-            const setDataStart = Date.now();
             setParsedData(data);
-            const setDataDuration = Date.now() - setDataStart;
-            frontendLogger.info('[AddAnalyze]', 'Parsed data set successfully', {
-                dataSize,
-                setDataDuration
-            });
-
-            frontendLogger.info('[AddAnalyze]', 'Step 5/5: Switching to review page');
-            const setStepStart = Date.now();
             setStep("review");
-            const setStepDuration = Date.now() - setStepStart;
-            frontendLogger.info('[AddAnalyze]', 'Step switched to review', {
-                setStepDuration
-            });
-            const totalDuration = Date.now() - startTime;
-            frontendLogger.info('[AddAnalyze]', 'Analysis completed successfully', {
-                totalDuration
-            });
-        } catch (error: any) {
-            const errorDuration = Date.now() - startTime;
+        } catch (error: unknown) {
             frontendLogger.error('[AddError]', 'Analysis failed', {
-                errorDuration,
-                error: error.message || String(error)
+                error: error instanceof Error ? error.message : String(error)
             });
-
-            // 安全的错误处理逻辑，防止在报错时二次报错
-            try {
-                // 解析详细错误信息
-                let errorMessage = t.common.messages?.analysisFailed || 'Analysis failed';
-
-                // ApiError 的结构：error.data.message 包含后端返回的错误类型
-                const backendErrorType = error?.data?.message;
-
-                if (backendErrorType && typeof backendErrorType === 'string') {
-                    // 检查是否是已知的 AI 错误类型
-                    // 使用安全访问
-                    if (t.errors && typeof t.errors === 'object' && backendErrorType in t.errors) {
-                        const mappedError = (t.errors as any)[backendErrorType];
-                        if (typeof mappedError === 'string') {
-                            errorMessage = mappedError;
-                            frontendLogger.info('[AddError]', `Matched error type: ${backendErrorType}`, {
-                                errorMessage
-                            });
-                        }
-                    } else {
-                        // 使用后端返回的具体错误消息
-                        errorMessage = backendErrorType;
-                        frontendLogger.info('[AddError]', 'Using backend error message', {
-                            errorMessage
-                        });
-                    }
-                } else if (error?.message) {
-                    // Fallback：检查 error.message（用于非 API 错误）
-                    if (error.message.includes('fetch') || error.message.includes('network')) {
-                        errorMessage = t.errors?.AI_CONNECTION_FAILED || '网络连接失败';
-                    } else if (typeof error.data === 'string') {
-                        // 如果 data 是字符串（例如 HTML 错误页），可能包含提示
-                        frontendLogger.info('[AddError]', 'Raw error data', {
-                            errorDataPreview: error.data.substring(0, 100)
-                        });
-                        errorMessage += ` (${error.status || 'Error'})`;
-                    }
-                }
-
-                alert(errorMessage);
-            } catch (innerError) {
-                frontendLogger.error('[AddError]', 'Failed to process error message', {
-                    innerError: String(innerError)
-                });
-                // 确保至少弹出一个提示
-                alert('Analysis failed. Please try again.');
-            }
+            toast.error(resolveErrorMessage(error));
         } finally {
-            // Always reset analysis state, even if setState throws
-            frontendLogger.info('[AddAnalyze]', 'Finally: Resetting analysis state to idle');
             setAnalysisStep('idle');
-            frontendLogger.info('[AddAnalyze]', 'Analysis state reset complete');
         }
     };
 
     const handleTextSubmit = async (questionText: string) => {
-        const startTime = Date.now();
-        frontendLogger.info('[AddTextSubmit]', 'Starting text-based analysis', { textLength: questionText.length });
-
         try {
             setAnalysisStep('analyzing');
-
             const result = await apiClient.post<{
                 answerText: string;
                 analysis: string;
@@ -267,7 +180,7 @@ export default function AddErrorPage() {
                 knowledgePoints: result.knowledgePoints || [],
                 wrongAnswerText: result.wrongAnswerText || "",
                 mistakeAnalysis: result.mistakeAnalysis || "",
-                mistakeStatus: (result.mistakeStatus as any) || "unknown",
+                mistakeStatus: (result.mistakeStatus as ParsedQuestion["mistakeStatus"]) || "unknown",
                 subject: "数学",
                 requiresImage: false,
             };
@@ -275,31 +188,11 @@ export default function AddErrorPage() {
             setCurrentImage(null);
             setParsedData(parsed);
             setStep("review");
-
-            const totalDuration = Date.now() - startTime;
-            frontendLogger.info('[AddTextSubmit]', 'Text analysis completed', { totalDuration });
-        } catch (error: any) {
-            const errorDuration = Date.now() - startTime;
+        } catch (error: unknown) {
             frontendLogger.error('[AddTextSubmit]', 'Analysis failed', {
-                errorDuration,
-                error: error.message || String(error)
+                error: error instanceof Error ? error.message : String(error)
             });
-
-            try {
-                let errorMessage = t.common.messages?.analysisFailed || 'Analysis failed';
-                const backendErrorType = error?.data?.message;
-                if (backendErrorType && typeof backendErrorType === 'string') {
-                    if (t.errors && typeof t.errors === 'object' && backendErrorType in t.errors) {
-                        const mappedError = (t.errors as any)[backendErrorType];
-                        if (typeof mappedError === 'string') errorMessage = mappedError;
-                    } else {
-                        errorMessage = backendErrorType;
-                    }
-                }
-                alert(errorMessage);
-            } catch {
-                alert('Analysis failed. Please try again.');
-            }
+            toast.error(resolveErrorMessage(error));
         } finally {
             setAnalysisStep('idle');
         }
@@ -307,22 +200,47 @@ export default function AddErrorPage() {
 
     const handleSave = async (finalData: ParsedQuestion & { subjectId?: string; gradeSemester?: string; paperLevel?: string }): Promise<void> => {
         try {
-            const result = await apiClient.post<{ id: string; duplicate?: boolean }>("/api/error-items", {
+            await apiClient.post<{ id: string; duplicate?: boolean }>("/api/error-items", {
                 ...finalData,
                 originalImageUrl: currentImage || "",
                 subjectId: notebookId,
             });
-
-            // 检查是否是重复提交（后端去重返回）
-            if (result.duplicate) {
-                frontendLogger.info('[AddSave]', 'Duplicate submission detected, using existing record');
-            }
-
-            alert(t.common.messages?.saveSuccess || 'Saved!');
+            toast.success(t.common.messages?.saveSuccess || 'Saved!');
             router.push(`/notebooks/${notebookId}`);
         } catch (error) {
             console.error(error);
-            alert(t.common.messages?.saveFailed || 'Save failed');
+            toast.error(t.common.messages?.saveFailed || 'Save failed');
+        }
+    };
+
+    const handleDirectSave = async (data: {
+        questionText: string;
+        answerText: string;
+        analysis: string;
+        wrongAnswerText: string;
+        mistakeAnalysis: string;
+        mistakeStatus: string;
+        knowledgePoints: string[];
+        subjectId: string;
+        gradeSemester?: string;
+        paperLevel?: string;
+    }): Promise<void> => {
+        try {
+            setAnalysisStep('saving');
+            await apiClient.post<{ id: string; duplicate?: boolean }>("/api/error-items", {
+                ...data,
+                wrongAnswerText: data.wrongAnswerText || null,
+                mistakeAnalysis: data.mistakeAnalysis || null,
+                subjectId: data.subjectId || notebookId,
+                originalImageUrl: "",
+            });
+            toast.success(t.common.messages?.saveSuccess || 'Saved!');
+            router.push(`/notebooks/${data.subjectId || notebookId}`);
+        } catch (error) {
+            console.error(error);
+            toast.error(t.common.messages?.saveFailed || 'Save failed');
+        } finally {
+            setAnalysisStep('idle');
         }
     };
 
@@ -332,73 +250,95 @@ export default function AddErrorPage() {
             case 'uploading': return t.common.progress?.uploading || "Uploading...";
             case 'analyzing': return t.common.progress?.analyzing || "Analyzing...";
             case 'processing': return t.common.progress?.processing || "Processing...";
+            case 'saving': return "保存中...";
             default: return "";
         }
     };
 
     if (!notebook) {
         return (
-            <div className="min-h-screen flex items-center justify-center">
+            <div className="min-h-[60vh] flex items-center justify-center">
                 <p className="text-muted-foreground">{t.common.loading}</p>
             </div>
         );
     }
 
     return (
-        <main className="min-h-screen bg-background">
+        <main className="bg-background">
             <ProgressFeedback
                 status={analysisStep}
                 progress={progress}
                 message={getProgressMessage()}
             />
 
-            <div className="container mx-auto p-4 space-y-8 pb-20 max-w-5xl md:px-6 md:py-8">
-                {/* Header Section */}
-                <div className="flex items-center gap-4">
+            <div className="container mx-auto px-4 py-6 space-y-6 max-w-5xl md:px-6 md:py-8">
+                <div className="flex items-center gap-3">
                     <Link href={`/notebooks/${notebookId}`}>
-                        <Button variant="ghost" size="icon">
-                            <ArrowLeft className="h-5 w-5 md:h-6 md:w-6" />
+                        <Button variant="ghost" size="icon-sm">
+                            <ArrowLeft className="h-4 w-4" />
                         </Button>
                     </Link>
-                    <h1 className="text-2xl font-bold">{t.app.addError}</h1>
+                    <div>
+                        <h1 className="text-xl sm:text-2xl font-bold">{t.app.addError}</h1>
+                        <p className="text-xs sm:text-sm text-muted-foreground">{notebook.name}</p>
+                    </div>
                 </div>
 
-                {/* Main Content */}
                 {step === "upload" && (
                     <div className="space-y-4">
-                        {/* Input mode tabs */}
-                        <div className="flex gap-2 border-b">
+                        <div className="inline-flex rounded-xl bg-muted p-1 gap-1">
                             <button
-                                className={`flex min-h-11 items-center gap-2 px-4 py-2.5 text-sm font-medium border-b-2 transition-colors ${
+                                type="button"
+                                className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-2 text-sm font-medium transition-all ${
                                     inputMode === "image"
-                                        ? "border-primary text-primary"
-                                        : "border-transparent text-muted-foreground hover:text-foreground"
+                                        ? "bg-card text-foreground shadow-xs"
+                                        : "text-muted-foreground hover:text-foreground"
                                 }`}
                                 onClick={() => setInputMode("image")}
                             >
-                                <Upload className="h-4 w-4 md:h-6 md:w-6" />
+                                <Upload className="h-4 w-4" />
                                 {t.app?.uploadImage || "拍照上传"}
                             </button>
                             <button
-                                className={`flex min-h-11 items-center gap-2 px-4 py-2.5 text-sm font-medium border-b-2 transition-colors ${
+                                type="button"
+                                className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-2 text-sm font-medium transition-all ${
                                     inputMode === "text"
-                                        ? "border-primary text-primary"
-                                        : "border-transparent text-muted-foreground hover:text-foreground"
+                                        ? "bg-card text-foreground shadow-xs"
+                                        : "text-muted-foreground hover:text-foreground"
                                 }`}
                                 onClick={() => setInputMode("text")}
                             >
-                                <PenLine className="h-4 w-4 md:h-6 md:w-6" />
+                                <PenLine className="h-4 w-4" />
                                 {t.app?.manualInput || "手动输入"}
+                            </button>
+                            <button
+                                type="button"
+                                className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-2 text-sm font-medium transition-all ${
+                                    inputMode === "direct"
+                                        ? "bg-card text-foreground shadow-xs"
+                                        : "text-muted-foreground hover:text-foreground"
+                                }`}
+                                onClick={() => setInputMode("direct")}
+                            >
+                                <FileEdit className="h-4 w-4" />
+                                直接录入
                             </button>
                         </div>
 
                         {inputMode === "image" ? (
                             <UploadZone onImageSelect={onImageSelect} isAnalyzing={analysisStep !== 'idle'} />
-                        ) : (
+                        ) : inputMode === "text" ? (
                             <TextInputZone
                                 onSubmit={handleTextSubmit}
                                 isAnalyzing={analysisStep !== 'idle'}
                                 defaultNotebookName={notebook?.name}
+                            />
+                        ) : (
+                            <DirectTextEditor
+                                onSubmit={handleDirectSave}
+                                defaultNotebookId={notebookId}
+                                defaultNotebookName={notebook?.name}
+                                isSaving={analysisStep === 'saving'}
                             />
                         )}
                     </div>

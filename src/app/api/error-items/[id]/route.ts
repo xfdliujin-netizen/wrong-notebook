@@ -36,6 +36,14 @@ export async function GET(
             include: {
                 subject: true,
                 tags: true, // 包含标签关联
+                practiceRecords: {
+                    orderBy: { createdAt: 'desc' },
+                    take: 10,
+                },
+                reviewSchedules: {
+                    orderBy: { scheduledFor: 'desc' },
+                    take: 5,
+                },
             },
         });
 

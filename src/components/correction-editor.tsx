@@ -22,6 +22,7 @@ import { normalizeMistakeStatusForSave, type MistakeStatus } from "@/lib/mistake
 import type { ReanswerQuestionResult } from "@/lib/ai/types";
 import { buildReanswerRequestBody } from "@/lib/reanswer-request";
 import { GeogebraDemo } from "@/components/geogebra-demo";
+import { useToast } from "@/components/ui/toast-provider";
 
 interface ParsedQuestionWithSubject extends ParsedQuestion {
     subjectId?: string;
@@ -57,6 +58,8 @@ export function CorrectionEditor({ initialData, onSave, onCancel, imagePreview, 
         paperLevel: "a"
     });
     const { t, language } = useLanguage();
+    const toast = useToast();
+    const [mobileTab, setMobileTab] = useState<"edit" | "preview">("edit");
     const [isReanswering, setIsReanswering] = useState(false);
     const [isSaving, setIsSaving] = useState(false);
     const [isAnalyzingGeogebra, setIsAnalyzingGeogebra] = useState(false);
@@ -88,7 +91,7 @@ export function CorrectionEditor({ initialData, onSave, onCancel, imagePreview, 
     // 重新解题函数
     const handleReanswer = async () => {
         if (!data.questionText.trim()) {
-            alert(t.editor.enterQuestionFirst || 'Please enter question text first');
+            toast.warning(t.editor.enterQuestionFirst || 'Please enter question text first');
             return;
         }
 
@@ -101,12 +104,6 @@ export function CorrectionEditor({ initialData, onSave, onCancel, imagePreview, 
                 imagePreview,
                 gradeSemester: data.gradeSemester,
             });
-
-            if (requestBody.imageBase64) {
-                console.log("[Reanswer] Sending image + text (Image available for mistake analysis)");
-            } else {
-                console.log("[Reanswer] Sending text only (No image available)");
-            }
 
             frontendLogger.info('[Reanswer]', 'Sending request', { timeout: aiTimeout });
 
@@ -125,7 +122,7 @@ export function CorrectionEditor({ initialData, onSave, onCancel, imagePreview, 
                 ),
             }));
 
-            alert(t.editor.reanswerSuccess || '✅ Answer and analysis updated!');
+            toast.success(t.editor.reanswerSuccess || 'Answer and analysis updated!');
         } catch (error: unknown) {
             console.error("Reanswer failed:", error);
             const apiError = error as { data?: { message?: string } };
@@ -142,7 +139,7 @@ export function CorrectionEditor({ initialData, onSave, onCancel, imagePreview, 
                 errorText = reanswerErrors.responseError || t.errors?.AI_RESPONSE_ERROR || errorText;
             }
 
-            alert(errorText);
+            toast.error(errorText);
 
         } finally {
             setIsReanswering(false);
@@ -151,11 +148,11 @@ export function CorrectionEditor({ initialData, onSave, onCancel, imagePreview, 
 
     const handleAnalyzeGeogebra = async () => {
         if (!data.questionText.trim()) {
-            alert(t.editor.enterQuestionFirst || '请先输入题目文本');
+            toast.warning(t.editor.enterQuestionFirst || '请先输入题目文本');
             return;
         }
         if (!data.answerText.trim()) {
-            alert('请先生成或输入答案');
+            toast.warning('请先生成或输入答案');
             return;
         }
 
@@ -196,19 +193,39 @@ export function CorrectionEditor({ initialData, onSave, onCancel, imagePreview, 
 
     return (
         <div className="space-y-6">
-            <div className="flex items-center justify-between">
-                <h2 className="text-2xl font-bold">{t.editor.title}</h2>
+            {/* Sticky Action Header (single Save button for clean UX & E2E strict mode) */}
+            <div className="sticky top-14 z-20 flex flex-wrap items-center justify-between gap-3 rounded-xl border bg-card/95 px-4 py-3 shadow-sm backdrop-blur-md">
+                <div className="flex items-center gap-3">
+                    <h2 className="text-lg sm:text-xl font-bold">{t.editor.title}</h2>
+                    <div className="inline-flex lg:hidden rounded-lg bg-muted p-0.5 text-xs">
+                        <button
+                            type="button"
+                            onClick={() => setMobileTab("edit")}
+                            className={`rounded-md px-2.5 py-1 font-medium ${mobileTab === "edit" ? "bg-card shadow-xs text-foreground" : "text-muted-foreground"}`}
+                        >
+                            编辑
+                        </button>
+                        <button
+                            type="button"
+                            onClick={() => setMobileTab("preview")}
+                            className={`rounded-md px-2.5 py-1 font-medium ${mobileTab === "preview" ? "bg-card shadow-xs text-foreground" : "text-muted-foreground"}`}
+                        >
+                            预览
+                        </button>
+                    </div>
+                </div>
                 <div className="flex gap-2">
-                    <Button variant="outline" onClick={onCancel}>
+                    <Button variant="outline" size="sm" onClick={onCancel}>
                         {t.editor.cancel}
                     </Button>
                     <Button
+                        size="sm"
                         onClick={async () => {
                             if (!data.subjectId) {
-                                alert(t.editor.messages?.selectNotebook || "Please select a notebook");
+                                toast.warning(t.editor.messages?.selectNotebook || "Please select a notebook");
                                 return;
                             }
-                            if (isSaving) return; // 防止重复点击
+                            if (isSaving) return;
                             setIsSaving(true);
                             try {
                                 await onSave({
@@ -225,18 +242,18 @@ export function CorrectionEditor({ initialData, onSave, onCancel, imagePreview, 
                         disabled={isSaving}
                     >
                         {isSaving ? (
-                            <Loader2 className="mr-2 h-4 w-4 md:h-6 md:w-6 animate-spin" />
+                            <Loader2 className="h-4 w-4 animate-spin" />
                         ) : (
-                            <Save className="mr-2 h-4 w-4 md:h-6 md:w-6" />
+                            <Save className="h-4 w-4" />
                         )}
                         {isSaving ? (t.common?.pleaseWait || "Please wait...") : t.editor.save}
                     </Button>
                 </div>
             </div>
 
-            <div className="grid gap-6 lg:grid-cols-2">
+            <div className="grid gap-6 lg:grid-cols-2 items-start">
                 {/* 左侧：编辑区 */}
-                <div className="space-y-6">
+                <div className={`space-y-6 ${mobileTab === "preview" ? "hidden lg:block" : ""}`}>
                     {imagePreview && (
                         <Card>
                             <CardContent className="p-4">
@@ -398,7 +415,7 @@ export function CorrectionEditor({ initialData, onSave, onCancel, imagePreview, 
                 </div>
 
                 {/* 右侧：预览区 */}
-                <div className="space-y-6">
+                <div className={`space-y-6 lg:sticky lg:top-32 ${mobileTab === "edit" ? "hidden lg:block" : ""}`}>
                     <Card>
                         <CardHeader>
                             <CardTitle>{t.editor.preview?.question || "Question Preview"}</CardTitle>

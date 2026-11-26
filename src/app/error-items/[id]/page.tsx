@@ -5,7 +5,7 @@ import { useParams, useRouter } from "next/navigation";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
-import { ArrowLeft, CheckCircle, XCircle, RefreshCw, Trash2, Edit, Save, X, Box, Loader2, Eye, EyeOff, ImageIcon } from "lucide-react";
+import { ArrowLeft, CheckCircle, XCircle, RefreshCw, Trash2, Edit, Save, X, Box, Loader2, Eye, EyeOff, ImageIcon, CalendarClock, Sparkles } from "lucide-react";
 import { Textarea } from "@/components/ui/textarea";
 import Link from "next/link";
 import { useLanguage } from "@/contexts/LanguageContext";
@@ -14,11 +14,13 @@ import { TagInput } from "@/components/tag-input";
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { apiClient } from "@/lib/api-client";
-import { UserProfile, Notebook } from "@/types/api";
+import { UserProfile, PracticeRecordSummary, ReviewScheduleSummary } from "@/types/api";
 import { inferSubjectFromName } from "@/lib/knowledge-tags";
 import { getMistakeStatusLabel, normalizeMistakeStatusForSave } from "@/lib/mistake-status";
 import { NotebookSelector } from "@/components/notebook-selector";
 import { GeogebraDemo } from "@/components/geogebra-demo";
+import { useToast } from "@/components/ui/toast-provider";
+import { useConfirm } from "@/components/ui/confirm-dialog";
 
 interface KnowledgeTag {
     id: string;
@@ -48,17 +50,21 @@ interface ErrorItemDetail {
     gradeSemester?: string | null;
     paperLevel?: string | null;
     geogebraCommands?: string | null;
+    practiceRecords?: PracticeRecordSummary[];
+    reviewSchedules?: ReviewScheduleSummary[];
 }
 
 export default function ErrorDetailPage() {
     const params = useParams();
     const router = useRouter();
     const { t, language } = useLanguage();
+    const toast = useToast();
+    const confirmDialog = useConfirm();
     const [item, setItem] = useState<ErrorItemDetail | null>(null);
     const [loading, setLoading] = useState(true);
     const [isEditingNotes, setIsEditingNotes] = useState(false);
     const [notesInput, setNotesInput] = useState("");
-    const [isImageViewerOpen, setIsImageViewerOpen] = useState(false);
+    const [viewerImageUrl, setViewerImageUrl] = useState<string | null>(null);
     const [isEditingTags, setIsEditingTags] = useState(false);
     const [tagsInput, setTagsInput] = useState<string[]>([]);
     const [isEditingMetadata, setIsEditingMetadata] = useState(false);
@@ -97,7 +103,7 @@ export default function ErrorDetailPage() {
             setItem(data);
         } catch (error) {
             console.error(error);
-            alert(t.common?.messages?.loadFailed || 'Failed to load item');
+            toast.error(t.common?.messages?.loadFailed || 'Failed to load item');
             router.push("/notebooks");
         } finally {
             setLoading(false);
@@ -149,10 +155,10 @@ export default function ErrorDetailPage() {
         try {
             await apiClient.patch(`/api/error-items/${item.id}/mastery`, { masteryLevel: newLevel });
             setItem({ ...item, masteryLevel: newLevel });
-            alert(newLevel > 0 ? (t.common?.messages?.markMastered || 'Marked as mastered') : (t.common?.messages?.unmarkMastered || 'Unmarked'));
+            toast.success(newLevel > 0 ? (t.common?.messages?.markMastered || 'Marked as mastered') : (t.common?.messages?.unmarkMastered || 'Unmarked'));
         } catch (error) {
             console.error(error);
-            alert(t.common?.messages?.updateFailed || 'Update failed');
+            toast.error(t.common?.messages?.updateFailed || 'Update failed');
         }
     };
 
@@ -160,11 +166,18 @@ export default function ErrorDetailPage() {
         if (!item) return;
 
         const confirmMessage = t.common?.messages?.confirmDelete || 'Are you sure you want to delete this error item?';
-        if (!confirm(confirmMessage)) return;
+        const ok = await confirmDialog({
+            title: t.detail?.delete || "删除错题",
+            description: confirmMessage,
+            confirmText: t.common?.delete || "删除",
+            cancelText: t.common?.cancel || "取消",
+            variant: "destructive",
+        });
+        if (!ok) return;
 
         try {
             await apiClient.delete(`/api/error-items/${item.id}/delete`);
-            alert(t.common?.messages?.deleteSuccess || 'Deleted successfully');
+            toast.success(t.common?.messages?.deleteSuccess || 'Deleted successfully');
             if (item.subjectId) {
                 router.push(`/notebooks/${item.subjectId}`);
             } else {
@@ -172,7 +185,7 @@ export default function ErrorDetailPage() {
             }
         } catch (error) {
             console.error(error);
-            alert(t.common?.messages?.deleteFailed || 'Delete failed');
+            toast.error(t.common?.messages?.deleteFailed || 'Delete failed');
         }
     };
 
@@ -215,10 +228,10 @@ export default function ErrorDetailPage() {
 
             setIsEditingTags(false);
             await fetchItem(params.id as string);
-            alert(t.common?.messages?.tagUpdateSuccess || 'Tags updated successfully!');
+            toast.success(t.common?.messages?.tagUpdateSuccess || 'Tags updated successfully!');
         } catch (error) {
             console.error("[Frontend] Error updating:", error);
-            alert(t.common?.messages?.updateFailed || 'Update failed');
+            toast.error(t.common?.messages?.updateFailed || 'Update failed');
         }
     };
 
@@ -246,10 +259,10 @@ export default function ErrorDetailPage() {
 
             setIsEditingMetadata(false);
             fetchItem(params.id as string);
-            alert(t.common?.messages?.metaUpdateSuccess || 'Metadata updated successfully!');
+            toast.success(t.common?.messages?.metaUpdateSuccess || 'Metadata updated successfully!');
         } catch (error) {
             console.error(error);
-            alert(t.common?.messages?.updateFailed || 'Update failed');
+            toast.error(t.common?.messages?.updateFailed || 'Update failed');
         }
     };
 
@@ -287,10 +300,10 @@ export default function ErrorDetailPage() {
             await apiClient.put(`/api/error-items/${item?.id}`, { questionText: questionInput });
             setIsEditingQuestion(false);
             if (item) setItem({ ...item, questionText: questionInput });
-            alert(t.common?.messages?.saveSuccess || 'Saved successfully');
+            toast.success(t.common?.messages?.saveSuccess || 'Saved successfully');
         } catch (error) {
             console.error(error);
-            alert(t.common?.messages?.saveFailed || 'Save failed');
+            toast.error(t.common?.messages?.saveFailed || 'Save failed');
         }
     };
 
@@ -312,10 +325,10 @@ export default function ErrorDetailPage() {
             await apiClient.put(`/api/error-items/${item?.id}`, { answerText: answerInput });
             setIsEditingAnswer(false);
             if (item) setItem({ ...item, answerText: answerInput });
-            alert(t.common?.messages?.saveSuccess || 'Saved successfully');
+            toast.success(t.common?.messages?.saveSuccess || 'Saved successfully');
         } catch (error) {
             console.error(error);
-            alert(t.common?.messages?.saveFailed || 'Save failed');
+            toast.error(t.common?.messages?.saveFailed || 'Save failed');
         }
     };
 
@@ -337,10 +350,10 @@ export default function ErrorDetailPage() {
             await apiClient.put(`/api/error-items/${item?.id}`, { analysis: analysisInput });
             setIsEditingAnalysis(false);
             if (item) setItem({ ...item, analysis: analysisInput });
-            alert(t.common?.messages?.saveSuccess || 'Saved successfully');
+            toast.success(t.common?.messages?.saveSuccess || 'Saved successfully');
         } catch (error) {
             console.error(error);
-            alert(t.common?.messages?.saveFailed || 'Save failed');
+            toast.error(t.common?.messages?.saveFailed || 'Save failed');
         }
     };
 
@@ -379,10 +392,10 @@ export default function ErrorDetailPage() {
                     mistakeStatus: normalizedStatus,
                 });
             }
-            alert(t.common?.messages?.saveSuccess || 'Saved successfully');
+            toast.success(t.common?.messages?.saveSuccess || 'Saved successfully');
         } catch (error) {
             console.error(error);
-            alert(t.common?.messages?.saveFailed || 'Save failed');
+            toast.error(t.common?.messages?.saveFailed || 'Save failed');
         }
     };
 
@@ -400,10 +413,10 @@ export default function ErrorDetailPage() {
             await apiClient.patch(`/api/error-items/${item.id}/notes`, { userNotes: notesInput });
             setItem({ ...item, userNotes: notesInput });
             setIsEditingNotes(false);
-            alert(t.common?.messages?.noteSaveSuccess || 'Notes saved successfully');
+            toast.success(t.common?.messages?.noteSaveSuccess || 'Notes saved successfully');
         } catch (error) {
             console.error(error);
-            alert(t.common?.messages?.saveFailed || 'Save failed');
+            toast.error(t.common?.messages?.saveFailed || 'Save failed');
         }
     };
 
@@ -438,11 +451,15 @@ export default function ErrorDetailPage() {
         }
     }
 
+    const nextSchedule = item.reviewSchedules?.find((s) => !s.completedAt);
+    const practiceCount = item.practiceRecords?.length || 0;
+    const practiceCorrect = item.practiceRecords?.filter((r) => r.isCorrect).length || 0;
+
     return (
-        <main className="min-h-screen bg-background">
-            <div className="container mx-auto p-4 space-y-6 pb-20 max-w-5xl md:px-6 md:py-8">
+        <main className="bg-background">
+            <div className="container mx-auto p-4 space-y-6 pb-20 max-w-5xl md:px-6 md:py-6">
                 <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-4">
-                    <div className="flex items-center gap-4">
+                    <div className="flex items-center gap-3">
                         <Link href={item.subjectId ? `/notebooks/${item.subjectId}` : "/notebooks"}>
                             <Button variant="ghost" size="icon">
                                 <ArrowLeft className="w-4 h-4" />
@@ -451,27 +468,27 @@ export default function ErrorDetailPage() {
                         <h1 className="text-2xl font-bold">{t.detail.title}</h1>
                     </div>
 
-                    <div className="flex gap-2">
+                    <div className="flex flex-wrap gap-2">
                         <Link href={`/practice?id=${item.id}`}>
-                            <Button variant="outline" size="sm">
-                                <RefreshCw className="mr-2 h-4 w-4 md:h-6 md:w-6" />
+                            <Button variant="default" size="sm">
+                                <Sparkles className="mr-1.5 h-4 w-4" />
                                 {t.detail.practice}
                             </Button>
                         </Link>
                         <Button
                             size="sm"
-                            variant={item.masteryLevel > 0 ? "default" : "default"}
-                            className={item.masteryLevel > 0 ? "bg-green-600 hover:bg-green-700 text-white" : ""}
+                            variant={item.masteryLevel > 0 ? "default" : "outline"}
+                            className={item.masteryLevel > 0 ? "bg-emerald-600 hover:bg-emerald-700 text-white" : ""}
                             onClick={toggleMastery}
                         >
                             {item.masteryLevel > 0 ? (
                                 <>
-                                    <CheckCircle className="mr-2 h-4 w-4 md:h-6 md:w-6" />
+                                    <CheckCircle className="mr-1.5 h-4 w-4" />
                                     {t.detail.mastered}
                                 </>
                             ) : (
                                 <>
-                                    <XCircle className="mr-2 h-4 w-4 md:h-6 md:w-6" />
+                                    <XCircle className="mr-1.5 h-4 w-4" />
                                     {t.detail.markMastered}
                                 </>
                             )}
@@ -482,11 +499,42 @@ export default function ErrorDetailPage() {
                             onClick={deleteItem}
                             className="text-red-600 hover:text-red-700 hover:bg-red-50"
                         >
-                            <Trash2 className="mr-2 h-4 w-4 md:h-6 md:w-6" />
+                            <Trash2 className="mr-1.5 h-4 w-4" />
                             {t.detail.delete || "Delete"}
                         </Button>
                     </div>
                 </div>
+
+                {/* Self-learning & Ebbinghaus review status bar */}
+                {(nextSchedule || practiceCount > 0) && (
+                    <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border bg-primary/5 px-4 py-3 text-sm">
+                        <div className="flex flex-wrap items-center gap-4">
+                            {nextSchedule && (
+                                <span className="inline-flex items-center gap-1.5 text-foreground">
+                                    <CalendarClock className="h-4 w-4 text-primary" />
+                                    <span className="text-muted-foreground">下次计划复习：</span>
+                                    <strong className="font-semibold">
+                                        {new Date(nextSchedule.scheduledFor).toLocaleDateString()}
+                                    </strong>
+                                </span>
+                            )}
+                            {practiceCount > 0 && (
+                                <span className="inline-flex items-center gap-1.5 text-foreground">
+                                    <RefreshCw className="h-3.5 w-3.5 text-primary" />
+                                    <span className="text-muted-foreground">举一反三练习：</span>
+                                    <strong className="font-semibold">
+                                        {practiceCorrect}/{practiceCount} 正确
+                                    </strong>
+                                </span>
+                            )}
+                        </div>
+                        <Link href={`/papers?strategy=custom&ids=${item.id}${item.subjectId ? `&subjectId=${item.subjectId}` : ""}`}>
+                            <Button variant="link" size="sm" className="h-auto p-0 text-primary">
+                                加入专项试卷 →
+                            </Button>
+                        </Link>
+                    </div>
+                )}
 
                 <Card>
                     <CardHeader><div className="flex justify-between items-center"><CardTitle>{t.detail.question}</CardTitle>{!isEditingQuestion && <Button variant="ghost" size="sm" onClick={startEditingQuestion}><Edit className="h-4 w-4 md:h-6 md:w-6 mr-1" />{t.common?.edit || "Edit"}</Button>}</div></CardHeader>
@@ -532,7 +580,7 @@ export default function ErrorDetailPage() {
                                 <Button variant="outline" size="sm" onClick={() => setShowQuestionImage(!showQuestionImage)} className="flex items-center gap-2">
                                     {showQuestionImage ? <><EyeOff className="h-4 w-4 md:h-6 md:w-6" />隐藏原题图片</> : <><ImageIcon className="h-4 w-4 md:h-6 md:w-6" />查看原题图片</>}
                                 </Button>
-                                {showQuestionImage && <div className="mt-4"><img src={item.originalImageUrl} alt={t.detail.originalProblem || "Original Problem"} className="w-full rounded-lg border cursor-pointer hover:opacity-90 transition-opacity" onClick={() => setIsImageViewerOpen(true)} /><p className="text-xs text-muted-foreground mt-1 text-center">{t.detail?.clickToEnlarge || "Click to enlarge"}</p></div>}
+                                {showQuestionImage && <div className="mt-4"><img src={item.originalImageUrl} alt={t.detail.originalProblem || "Original Problem"} className="w-full rounded-lg border cursor-pointer hover:opacity-90 transition-opacity" onClick={() => setViewerImageUrl(item.originalImageUrl)} /><p className="text-xs text-muted-foreground mt-1 text-center">{t.detail?.clickToEnlarge || "Click to enlarge"}</p></div>}
                             </div>
                         )}
                     </CardContent>
@@ -545,7 +593,7 @@ export default function ErrorDetailPage() {
                             {isEditingAnswer ? (
                                 <div className="space-y-3"><Textarea value={answerInput} onChange={e => setAnswerInput(e.target.value)} placeholder="Enter answer..." rows={5} className="w-full font-mono text-sm" /><div className="flex gap-2"><Button size="sm" onClick={saveAnswerHandler}><Save className="h-4 w-4 md:h-6 md:w-6 mr-1" />{t.common?.save || "Save"}</Button><Button size="sm" variant="outline" onClick={cancelEditingAnswer}><X className="h-4 w-4 md:h-6 md:w-6 mr-1" />{t.common?.cancel || "Cancel"}</Button></div></div>
                             ) : <MarkdownRenderer content={item.answerText} className="font-semibold" />}
-                            {item.referenceImageUrl && <div className="pt-3"><Button variant="ghost" size="sm" onClick={() => setShowReferenceImage(!showReferenceImage)} className="flex items-center gap-2 text-muted-foreground">{showReferenceImage ? <><EyeOff className="h-4 w-4 md:h-6 md:w-6" />隐藏图片</> : <><ImageIcon className="h-4 w-4 md:h-6 md:w-6" />查看图片</>}</Button>{showReferenceImage && <div className="mt-4"><img src={item.referenceImageUrl} alt="参考图片" className="w-full rounded-lg border cursor-pointer hover:opacity-90 transition-opacity" onClick={() => setIsImageViewerOpen(true)} /><p className="text-xs text-muted-foreground mt-1 text-center">{t.detail?.clickToEnlarge || "Click to enlarge"}</p></div>}</div>}
+                            {item.referenceImageUrl && <div className="pt-3"><Button variant="ghost" size="sm" onClick={() => setShowReferenceImage(!showReferenceImage)} className="flex items-center gap-2 text-muted-foreground">{showReferenceImage ? <><EyeOff className="h-4 w-4" />隐藏图片</> : <><ImageIcon className="h-4 w-4" />查看图片</>}</Button>{showReferenceImage && <div className="mt-4"><img src={item.referenceImageUrl} alt="参考图片" className="w-full rounded-lg border cursor-pointer hover:opacity-90 transition-opacity" onClick={() => setViewerImageUrl(item.referenceImageUrl || null)} /><p className="text-xs text-muted-foreground mt-1 text-center">{t.detail?.clickToEnlarge || "Click to enlarge"}</p></div>}</div>}
                         </CardContent>
                     </Card>
                     <Card>
@@ -561,7 +609,7 @@ export default function ErrorDetailPage() {
                                 <div className="space-y-4">
                                     <Badge variant={item.mistakeStatus === "wrong_attempt" ? "default" : "secondary"}>{getMistakeStatusLabel(item.mistakeStatus, language)}</Badge>
                                     {item.wrongAnswerText ? <MarkdownRenderer content={item.wrongAnswerText} /> : <p className="text-sm text-muted-foreground italic">{t.detail?.noMistakeAnalysis || "暂无错误解答"}</p>}
-                                    {item.wrongAnswerImageUrl && <div className="pt-3"><Button variant="ghost" size="sm" onClick={() => setShowOwnImage(!showOwnImage)} className="flex items-center gap-2 text-muted-foreground">{showOwnImage ? <><EyeOff className="h-4 w-4 md:h-6 md:w-6" />隐藏图片</> : <><ImageIcon className="h-4 w-4 md:h-6 md:w-6" />查看图片</>}</Button>{showOwnImage && <div className="mt-4"><img src={item.wrongAnswerImageUrl} alt="我的答案图片" className="w-full rounded-lg border cursor-pointer hover:opacity-90 transition-opacity" onClick={() => setIsImageViewerOpen(true)} /><p className="text-xs text-muted-foreground mt-1 text-center">{t.detail?.clickToEnlarge || "Click to enlarge"}</p></div>}</div>}
+                                    {item.wrongAnswerImageUrl && <div className="pt-3"><Button variant="ghost" size="sm" onClick={() => setShowOwnImage(!showOwnImage)} className="flex items-center gap-2 text-muted-foreground">{showOwnImage ? <><EyeOff className="h-4 w-4" />隐藏图片</> : <><ImageIcon className="h-4 w-4" />查看图片</>}</Button>{showOwnImage && <div className="mt-4"><img src={item.wrongAnswerImageUrl} alt="我的答案图片" className="w-full rounded-lg border cursor-pointer hover:opacity-90 transition-opacity" onClick={() => setViewerImageUrl(item.wrongAnswerImageUrl || null)} /><p className="text-xs text-muted-foreground mt-1 text-center">{t.detail?.clickToEnlarge || "Click to enlarge"}</p></div>}</div>}
                                 </div>
                             )}
                         </CardContent>
@@ -585,32 +633,30 @@ export default function ErrorDetailPage() {
             </div>
 
             {/* Image Viewer Modal */}
-            {
-                isImageViewerOpen && item?.originalImageUrl && (
-                    <div
-                        className="fixed inset-0 z-50 bg-black/90 flex items-center justify-center p-4"
-                        onClick={() => setIsImageViewerOpen(false)}
-                    >
-                        <div className="relative max-w-7xl max-h-full">
-                            <button
-                                className="absolute -top-12 right-0 text-white hover:text-gray-300 text-lg font-semibold bg-black/50 px-4 py-2 rounded"
-                                onClick={() => setIsImageViewerOpen(false)}
-                            >
-                                {t.detail?.close || '✕ Close'}
-                            </button>
-                            <img
-                                src={item.originalImageUrl}
-                                alt="Full size"
-                                className="max-w-full max-h-[90vh] object-contain rounded-lg"
-                                onClick={(e) => e.stopPropagation()}
-                            />
-                            <p className="text-center text-white/70 text-sm mt-4">
-                                {t.detail?.clickOutside || 'Click outside to close'}
-                            </p>
-                        </div>
+            {viewerImageUrl && (
+                <div
+                    className="fixed inset-0 z-50 bg-black/90 flex items-center justify-center p-4"
+                    onClick={() => setViewerImageUrl(null)}
+                >
+                    <div className="relative max-w-7xl max-h-full">
+                        <button
+                            className="absolute -top-12 right-0 text-white hover:text-gray-300 text-lg font-semibold bg-black/50 px-4 py-2 rounded"
+                            onClick={() => setViewerImageUrl(null)}
+                        >
+                            {t.detail?.close || '✕ Close'}
+                        </button>
+                        <img
+                            src={viewerImageUrl}
+                            alt="Full size"
+                            className="max-w-full max-h-[90vh] object-contain rounded-lg"
+                            onClick={(e) => e.stopPropagation()}
+                        />
+                        <p className="text-center text-white/70 text-sm mt-4">
+                            {t.detail?.clickOutside || 'Click outside to close'}
+                        </p>
                     </div>
-                )
-            }
+                </div>
+            )}
         </main >
     );
 }

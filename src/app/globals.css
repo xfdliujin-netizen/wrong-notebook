@@ -43,72 +43,72 @@
 }
 
 :root {
-  --radius: 0.625rem;
-  --background: oklch(1 0 0);
-  --foreground: oklch(0.145 0 0);
+  --radius: 0.75rem;
+  --background: oklch(0.985 0.004 260);
+  --foreground: oklch(0.18 0.02 260);
   --card: oklch(1 0 0);
-  --card-foreground: oklch(0.145 0 0);
+  --card-foreground: oklch(0.18 0.02 260);
   --popover: oklch(1 0 0);
-  --popover-foreground: oklch(0.145 0 0);
-  --primary: oklch(0.205 0 0);
+  --popover-foreground: oklch(0.18 0.02 260);
+  --primary: oklch(0.49 0.19 262);
   --primary-foreground: oklch(0.985 0 0);
-  --secondary: oklch(0.97 0 0);
-  --secondary-foreground: oklch(0.205 0 0);
-  --muted: oklch(0.97 0 0);
-  --muted-foreground: oklch(0.556 0 0);
-  --accent: oklch(0.97 0 0);
-  --accent-foreground: oklch(0.205 0 0);
-  --destructive: oklch(0.577 0.245 27.325);
-  --border: oklch(0.922 0 0);
-  --input: oklch(0.922 0 0);
-  --ring: oklch(0.708 0 0);
-  --chart-1: oklch(0.646 0.222 41.116);
-  --chart-2: oklch(0.6 0.118 184.704);
-  --chart-3: oklch(0.398 0.07 227.392);
-  --chart-4: oklch(0.828 0.189 84.429);
-  --chart-5: oklch(0.769 0.188 70.08);
-  --sidebar: oklch(0.985 0 0);
-  --sidebar-foreground: oklch(0.145 0 0);
-  --sidebar-primary: oklch(0.205 0 0);
+  --secondary: oklch(0.955 0.012 262);
+  --secondary-foreground: oklch(0.26 0.04 262);
+  --muted: oklch(0.958 0.008 260);
+  --muted-foreground: oklch(0.49 0.02 260);
+  --accent: oklch(0.945 0.02 262);
+  --accent-foreground: oklch(0.24 0.05 262);
+  --destructive: oklch(0.577 0.22 26);
+  --border: oklch(0.905 0.01 260);
+  --input: oklch(0.905 0.01 260);
+  --ring: oklch(0.55 0.18 262);
+  --chart-1: oklch(0.55 0.19 262);
+  --chart-2: oklch(0.6 0.14 162);
+  --chart-3: oklch(0.72 0.16 70);
+  --chart-4: oklch(0.62 0.19 305);
+  --chart-5: oklch(0.62 0.2 25);
+  --sidebar: oklch(0.99 0.003 260);
+  --sidebar-foreground: oklch(0.18 0.02 260);
+  --sidebar-primary: oklch(0.49 0.19 262);
   --sidebar-primary-foreground: oklch(0.985 0 0);
-  --sidebar-accent: oklch(0.97 0 0);
-  --sidebar-accent-foreground: oklch(0.205 0 0);
-  --sidebar-border: oklch(0.922 0 0);
-  --sidebar-ring: oklch(0.708 0 0);
+  --sidebar-accent: oklch(0.95 0.015 262);
+  --sidebar-accent-foreground: oklch(0.24 0.05 262);
+  --sidebar-border: oklch(0.91 0.01 260);
+  --sidebar-ring: oklch(0.55 0.18 262);
 }
 
 .dark {
-  --background: oklch(0.145 0 0);
-  --foreground: oklch(0.985 0 0);
-  --card: oklch(0.205 0 0);
-  --card-foreground: oklch(0.985 0 0);
-  --popover: oklch(0.205 0 0);
-  --popover-foreground: oklch(0.985 0 0);
-  --primary: oklch(0.922 0 0);
-  --primary-foreground: oklch(0.205 0 0);
-  --secondary: oklch(0.269 0 0);
-  --secondary-foreground: oklch(0.985 0 0);
-  --muted: oklch(0.269 0 0);
-  --muted-foreground: oklch(0.708 0 0);
-  --accent: oklch(0.269 0 0);
-  --accent-foreground: oklch(0.985 0 0);
-  --destructive: oklch(0.704 0.191 22.216);
-  --border: oklch(1 0 0 / 10%);
+  --background: oklch(0.145 0.01 260);
+  --foreground: oklch(0.96 0.005 260);
+  --card: oklch(0.195 0.012 260);
+  --card-foreground: oklch(0.96 0.005 260);
+  --popover: oklch(0.195 0.012 260);
+  --popover-foreground: oklch(0.96 0.005 260);
+  --primary: oklch(0.66 0.18 262);
+  --primary-foreground: oklch(0.145 0.01 260);
+  --secondary: oklch(0.25 0.018 260);
+  --secondary-foreground: oklch(0.95 0.005 260);
+  --muted: oklch(0.24 0.015 260);
+  --muted-foreground: oklch(0.69 0.015 260);
+  --accent: oklch(0.26 0.025 262);
+  --accent-foreground: oklch(0.96 0.005 260);
+  --destructive: oklch(0.68 0.19 22);
+  --border: oklch(1 0 0 / 12%);
   --input: oklch(1 0 0 / 15%);
-  --ring: oklch(0.556 0 0);
-  --chart-1: oklch(0.488 0.243 264.376);
-  --chart-2: oklch(0.696 0.17 162.48);
-  --chart-3: oklch(0.769 0.188 70.08);
-  --chart-4: oklch(0.627 0.265 303.9);
-  --chart-5: oklch(0.645 0.246 16.439);
-  --sidebar: oklch(0.205 0 0);
-  --sidebar-foreground: oklch(0.985 0 0);
-  --sidebar-primary: oklch(0.488 0.243 264.376);
-  --sidebar-primary-foreground: oklch(0.985 0 0);
-  --sidebar-accent: oklch(0.269 0 0);
-  --sidebar-accent-foreground: oklch(0.985 0 0);
+  --ring: oklch(0.66 0.18 262);
+  --chart-1: oklch(0.66 0.18 262);
+  --chart-2: oklch(0.69 0.16 162);
+  --chart-3: oklch(0.77 0.17 70);
+  --chart-4: oklch(0.66 0.22 304);
+  --chart-5: oklch(0.66 0.21 20);
+  --sidebar: oklch(0.18 0.012 260);
+  --sidebar-foreground: oklch(0.96 0.005 260);
+  --sidebar-primary: oklch(0.66 0.18 262);
+  --sidebar-primary-foreground: oklch(0.145 0.01 260);
+  --sidebar-accent: oklch(0.25 0.02 262);
+  --sidebar-accent-foreground: oklch(0.96 0.005 260);
   --sidebar-border: oklch(1 0 0 / 10%);
-  --sidebar-ring: oklch(0.556 0 0);
+  --sidebar-ring: oklch(0.66 0.18 262);
 }
 
 @layer base {
@@ -119,59 +119,41 @@
   body {
     @apply bg-background text-foreground;
   }
-
-  /*
-   * 图标默认尺寸（lucide-react 矢量图标）
-   * 手机 18px，平板及以上（md: 768px）24px，改善可读性与可点击性。
-   *
-   * 必须加 !important：
-   * 组件上大量使用 h-4 / w-4 / size-4 等工具类，而 Tailwind 的 utilities 层
-   * 排在 base 层之后，同优先级下 utilities 胜出 —— 实测图标仍停在 16px。
-   * 加 !important 后由本规则统一接管（只作用于 svg.lucide，不会误伤别的元素）。
-   * 需要特定尺寸的地方，请在元素上用 size-* 类并同步调整此处的兜底值。
-   */
-  svg.lucide {
-    width: 1.125rem !important;
-    height: 1.125rem !important;
-  }
-  @media (min-width: 48rem) {
-    svg.lucide {
-      width: 1.5rem !important;
-      height: 1.5rem !important;
-    }
-  }
 }
 
-/* Print Styles for PDF Export */
+/* Print Styles for PDF Export & A4 Exam Papers */
 @media print {
   @page {
     size: A4;
-    margin: 2cm;
+    margin: 1.8cm;
   }
 
   body {
+    background: #ffffff !important;
+    color: #111827 !important;
     print-color-adjust: exact;
     -webkit-print-color-adjust: exact;
   }
 
-  /* Hide elements that shouldn't be printed */
   .print\:hidden {
     display: none !important;
   }
 
-  /* Prevent page breaks inside elements */
   .print\:break-inside-avoid {
     break-inside: avoid;
     page-break-inside: avoid;
   }
 
-  /* Ensure images fit within page */
+  .print-page-break {
+    break-before: page;
+    page-break-before: always;
+  }
+
   img {
     max-width: 100%;
     page-break-inside: avoid;
   }
 
-  /* Optimize text rendering */
   h1,
   h2,
   h3,
@@ -181,7 +163,6 @@
     page-break-after: avoid;
   }
 
-  /* Remove backgrounds for better printing */
   .bg-muted {
     background-color: #f5f5f5 !important;
   }

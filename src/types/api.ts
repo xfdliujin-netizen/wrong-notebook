@@ -64,6 +64,8 @@ export interface ErrorItem {
     errorType?: string | null;
     userNotes?: string | null;
     tags?: Tag[];
+    practiceRecords?: PracticeRecordSummary[];
+    reviewSchedules?: ReviewScheduleSummary[];
 
     masteryLevel: number;
     gradeSemester?: string | null;
@@ -262,4 +264,179 @@ export interface RegisterRequest {
     password: string;
     educationStage: string;
     enrollmentYear: number;
+}
+
+
+// ============================================================
+//  自学习闭环 / AI 智能试卷
+// ============================================================
+
+export type SelfRating = 'mastered' | 'partial' | 'still_confused';
+export type PracticeDifficulty = 'easy' | 'medium' | 'hard' | 'harder';
+
+export interface PracticeRecordSummary {
+    id: string;
+    errorItemId?: string | null;
+    subject?: string | null;
+    difficulty?: string | null;
+    isCorrect?: boolean | null;
+    selfRating?: string | null;
+    aiScore?: number | null;
+    sourceType?: string | null;
+    questionText?: string | null;
+    createdAt: string;
+}
+
+export interface ReviewScheduleSummary {
+    id: string;
+    errorItemId: string;
+    scheduledFor: string;
+    completedAt?: string | null;
+    isCorrect?: boolean | null;
+}
+
+export interface KnowledgeMasteryItem {
+    tag: string;
+    subject?: string | null;
+    score: number; // 0..100
+    level: 'weak' | 'developing' | 'proficient';
+    errorCount: number;
+    masteredCount: number;
+    practiceTotal: number;
+    practiceCorrect: number;
+    weaknessPriority: number;
+    recommendedDifficulty: PracticeDifficulty;
+}
+
+export interface DueReviewItem {
+    errorItemId: string;
+    questionPreview: string;
+    subjectName?: string | null;
+    scheduledFor: string;
+    overdueDays: number;
+    tags: string[];
+}
+
+export interface LearningProfileData {
+    overallMastery: number; // 0..100
+    totalErrors: number;
+    masteredCount: number;
+    dueReviewCount: number;
+    dueReviews: DueReviewItem[];
+    practiceTotal: number;
+    practiceCorrect: number;
+    practiceAccuracy: number; // 0..100
+    knowledge: KnowledgeMasteryItem[];
+    weakTags: string[];
+    recurringMistakes: string[];
+}
+
+export interface AdaptivePracticeMeta {
+    targetTags: string[];
+    tagMasteryScore: number | null;
+    recommendedDifficulty: PracticeDifficulty;
+    appliedDifficulty: PracticeDifficulty;
+    mistakeSummary?: string | null;
+    usedLearningContext: boolean;
+}
+
+export interface AdaptivePracticeResponse extends ParsedQuestion {
+    adaptiveMeta?: AdaptivePracticeMeta;
+}
+
+export interface GradeAnswerResponse {
+    isCorrect: boolean;
+    score: number;
+    feedback: string;
+    errorStep: string;
+    suggestion: string;
+}
+
+export interface LearningOutcomeUpdate {
+    errorItemId: string;
+    previousMasteryLevel: number;
+    newMasteryLevel: number;
+    nextReviewDate: string | null;
+    intervalDays: number | null;
+    recommendedDifficulty: PracticeDifficulty;
+}
+
+export type PaperStrategy = 'adaptive' | 'review_due' | 'weak_points' | 'custom';
+export type PaperItemType = 'review_original' | 'targeted_variant' | 'challenge_synthesis';
+
+export interface ExamPaperSummary {
+    id: string;
+    title: string;
+    subject?: string | null;
+    strategy: PaperStrategy | string;
+    status: 'draft' | 'in_progress' | 'completed' | string;
+    targetTags: string[];
+    totalScore: number;
+    earnedScore?: number | null;
+    correctCount: number;
+    totalCount: number;
+    createdAt: string;
+    completedAt?: string | null;
+}
+
+export interface ExamPaperItemDetail {
+    id: string;
+    paperId: string;
+    orderIndex: number;
+    itemType: PaperItemType | string;
+    difficulty: string;
+    points: number;
+    sourceErrorId?: string | null;
+    questionText: string;
+    answerText: string;
+    analysis: string;
+    knowledgePoints: string[];
+    targetReason?: string | null;
+    originalImageUrl?: string | null;
+    userAnswer?: string | null;
+    userNotes?: string | null;
+    isCorrect?: boolean | null;
+    selfRating?: string | null;
+    earnedPoints?: number | null;
+    aiFeedback?: string | null;
+    savedToErrorId?: string | null;
+    answeredAt?: string | null;
+}
+
+export interface ExamPaperDetail extends ExamPaperSummary {
+    subjectId?: string | null;
+    items: ExamPaperItemDetail[];
+}
+
+export interface GeneratePaperRequest {
+    strategy: PaperStrategy;
+    subjectId?: string;
+    count?: number;
+    difficulty?: 'adaptive' | PracticeDifficulty;
+    mix?: { original: number; variant: number; challenge: number };
+    title?: string;
+    tag?: string;
+    errorItemIds?: string[];
+    language?: 'zh' | 'en';
+}
+
+export interface SubmitPaperAnswer {
+    itemId: string;
+    userAnswer?: string;
+    userNotes?: string;
+    selfRating?: SelfRating;
+}
+
+export interface SubmitPaperRequest {
+    answers: SubmitPaperAnswer[];
+    useAiGrading?: boolean;
+    autoSaveWrongToNotebook?: boolean;
+    completePaper?: boolean;
+    language?: 'zh' | 'en';
+}
+
+export interface SubmitPaperResponse {
+    paper: ExamPaperDetail;
+    learningUpdates: LearningOutcomeUpdate[];
+    savedErrorIds: string[];
 }

@@ -1,5 +1,7 @@
 import { GoogleGenAI } from "@google/genai";
 import { AIService, ParsedQuestion, DifficultyLevel, AIConfig, ReanswerQuestionResult, GeogebraAnalysisResult } from "./types";
+import type { GradeAnswerInput, GradeAnswerResult, SynthesisQuestionInput, SimilarQuestionLearningContext } from './types';
+import { parseGradeAnswerResponse } from './grade-parser';
 import { generateAnalyzePrompt, generateSimilarQuestionPrompt, generateGeogebraPrompt } from './prompts';
 import { safeParseParsedQuestion } from './schema';
 import { getAppConfig } from '../config';
@@ -247,10 +249,11 @@ export class GeminiProvider implements AIService {
         }
     }
 
-    async generateSimilarQuestion(originalQuestion: string, knowledgePoints: string[], language: 'zh' | 'en' = 'zh', difficulty: DifficultyLevel = 'medium', gradeSemester?: string | null): Promise<ParsedQuestion> {
+    async generateSimilarQuestion(originalQuestion: string, knowledgePoints: string[], language: 'zh' | 'en' = 'zh', difficulty: DifficultyLevel = 'medium', gradeSemester?: string | null, learningContext?: SimilarQuestionLearningContext): Promise<ParsedQuestion> {
         const config = getAppConfig();
         const prompt = generateSimilarQuestionPrompt(language, originalQuestion, knowledgePoints, difficulty, {
-            customTemplate: config.prompts?.similar
+            customTemplate: config.prompts?.similar,
+            learningContext
         }, gradeSemester);
 
         logger.box('🎯 Generate Similar Question Request', {
@@ -290,6 +293,41 @@ export class GeminiProvider implements AIService {
         }
     }
 
+    async gradePracticeAnswer(input: GradeAnswerInput): Promise<GradeAnswerResult> {
+        const { generateGradeAnswerPrompt } = await import('./prompts');
+        const prompt = generateGradeAnswerPrompt(input);
+        try {
+            const response = await this.retryOperation(() => this.ai.models.generateContent({
+                model: this.modelName,
+                contents: prompt
+            }));
+            const text = response.text || '';
+            if (!text) throw new Error("Empty response from AI");
+            return parseGradeAnswerResponse(text);
+        } catch (error) {
+            logger.error({ error }, 'Error during practice answer grading');
+            this.handleError(error);
+            throw error;
+        }
+    }
+
+    async generateSynthesisQuestion(input: SynthesisQuestionInput): Promise<ParsedQuestion> {
+        const { generateSynthesisQuestionPrompt } = await import('./prompts');
+        const prompt = generateSynthesisQuestionPrompt(input);
+        try {
+            const response = await this.retryOperation(() => this.ai.models.generateContent({
+                model: this.modelName,
+                contents: prompt
+            }));
+            const text = response.text || '';
+            if (!text) throw new Error("Empty response from AI");
+            return this.parseResponse(text);
+        } catch (error) {
+            logger.error({ error }, 'Error during synthesis question generation');
+            this.handleError(error);
+            throw error;
+        }
+    }
     async reanswerQuestion(questionText: string, language: 'zh' | 'en' = 'zh', subject?: string | null, imageBase64?: string, gradeSemester?: string | null): Promise<ReanswerQuestionResult> {
         const { generateReanswerPrompt } = await import('./prompts');
         const prompt = generateReanswerPrompt(language, questionText, subject, undefined, gradeSemester);

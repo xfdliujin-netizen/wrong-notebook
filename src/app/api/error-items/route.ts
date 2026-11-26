@@ -8,6 +8,7 @@ import { createLogger } from "@/lib/logger";
 import { findParentTagIdForGrade } from "@/lib/tag-recognition";
 import { inferSubjectFromName } from "@/lib/knowledge-tags";
 import { normalizeMistakeStatusForSave } from "@/lib/mistake-status";
+import { scheduleInitialReview } from "@/lib/learning-engine";
 
 const logger = createLogger('api:error-items');
 
@@ -184,6 +185,7 @@ export async function POST(req: Request) {
                 },
             });
 
+            await scheduleInitialReview(errorItem.id);
             logger.info({ errorItemId: errorItem.id, tagsCount: errorItem.tags?.length || 0 }, 'ErrorItem created successfully');
             return NextResponse.json(errorItem, { status: 201 });
         } catch (dbError) {
